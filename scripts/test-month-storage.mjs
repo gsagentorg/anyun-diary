@@ -6,7 +6,7 @@ import {localStore,blobStore,validKey} from '../src/lib/server/storage.mjs';
 import {publishMonths,rollbackRelease,digest} from '../src/lib/server/publisher.mjs';
 import {monthBounds,queryMonths} from '../src/lib/server/months.mjs';
 const now=monthBounds('2026-11').startAt+100;
-const map=new Map(),events=[];const store={async read(k){return map.has(k)?new Response(map.get(k)):new Response(null,{status:404});},async write(k,b){events.push(k);map.set(k,b);}};
+const map=new Map(),events=[];const store={async read(k){return map.has(k)?new Response(map.get(k)):new Response(null,{status:404});},async write(k,b){events.push(k);map.set(k,b);},async head(k){return map.has(k)?{size:String(map.get(k)).length}:null;}};
 const bytes='OggSfixture',audioKey='audio/'+digest(bytes)+'.opus';map.set(audioKey,bytes);
 const row={id:'one',file:'fixture.opus',opus:audioKey,title:'Fixture',startAt:monthBounds('2026-08').startAt+1,duration:5,lyrics:[],monthId:'2026-08'};
 const first=await publishMonths([row],store,{now,maxMonths:2});assert.equal(first.months.length,4);assert(first.months.every(m=>m.available));assert.equal(queryMonths(first.months,now,2).length,2);
@@ -20,6 +20,8 @@ const failing={...store,async write(k,b){if(k==='current.json')throw Error('mock
 await assert.rejects(publishMonths([row,recent],failing,{now}),/commit failure/);assert.equal(map.get('current.json'),pointer);
 const changed=await publishMonths([row,recent],store,{now});assert.notEqual(first.revision,changed.revision);assert(map.has(first.months[0].key));
 await rollbackRelease(store,first.revision);assert.equal(map.get('current.json'),pointer);
+// Rollback HEADs every referenced audio: a dangling reference must fail here.
+map.delete(audioKey);await assert.rejects(rollbackRelease(store,first.revision),/audio missing/);assert.equal(map.get('current.json'),pointer);map.set(audioKey,bytes);
 // A block written by this run must read back; a store that drops the write is caught
 // before the pointer moves.
 const dropping={...store,async write(k,b){if(k.startsWith('months/'))return;return store.write(k,b);}};

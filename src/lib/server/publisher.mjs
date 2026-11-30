@@ -22,17 +22,22 @@ export async function publishMonths(audios,store,{now=Date.now()/1000,maxMonths=
  // proven by their revision in the previous release.
  const written=new Set();
  for(const e of entries){const old=previous?.months.find(p=>p.id===e.id);if(old?.revision===e.revision&&old.available)continue;await store.write(e.key,payloads.get(e.id));written.add(e.key);}
- await verifyReferences(store,entries,written);
+ await verifyReferences(store,entries,{only:written});
  const revision=digest(JSON.stringify(entries));const manifest={schemaVersion:2,timezone:'Asia/Shanghai',generatedAt:Math.floor(now),revision,months:entries};
  const key='releases/'+revision+'/manifest.json';const existing=await store.read(key);
  if(existing.status===404)await store.write(key,JSON.stringify(manifest));else if(!existing.ok)throw Error('Release unavailable');
- // The manifest is built from verified entries in memory; no read-back needed.
- const verified=validateManifest(manifest);if(verified.revision!==revision||digest(JSON.stringify(verified.months))!==revision)throw Error('Manifest integrity mismatch');
+ // The stored release manifest is read back before the pointer moves: an
+ // in-memory self-comparison can never fail, so only the object itself proves
+ // the release. One small object, never an audio body.
+ const stored=await store.read(key);if(!stored.ok)throw Error('Release unavailable');
+ const verified=validateManifest(await stored.json());if(verified.revision!==revision||digest(JSON.stringify(verified.months))!==revision)throw Error('Manifest integrity mismatch');
  const pointer=JSON.stringify({schemaVersion:2,releaseId:revision,key});const current=await store.read('current.json');if(!current.ok&&current.status!==404)throw Error('Current unavailable');if(!current.ok||JSON.stringify(await current.json())!==pointer)await commitPointer(store,pointer);return verified;
 }
 // Verifies the month blocks in `only` (all entries when omitted) and the shape of
-// every audio reference. Audio objects are never fetched: the content-addressed
+// every audio reference. Audio bodies are never fetched: the content-addressed
 // key is the integrity proof, and a read per object would cost the whole quota.
-async function verifyReferences(store,entries,only=null){for(const e of entries){if(only&&!only.has(e.key))continue;const r=await store.read(e.key);if(!r.ok)throw Error('Month reference unavailable');const m=validateMonth(await r.json(),e);if(digest(JSON.stringify(m.audios))!==e.revision)throw Error('Month integrity mismatch');for(const a of m.audios)audioKey(a.opus);}}
-export async function rollbackRelease(store,releaseId){const p=validatePointer({schemaVersion:2,releaseId,key:'releases/'+releaseId+'/manifest.json'});const r=await store.read(p.key);if(!r.ok)throw Error('Release unavailable');const m=validateManifest(await r.json());if(m.revision!==releaseId||digest(JSON.stringify(m.months))!==releaseId)throw Error('Release mismatch');await verifyReferences(store,m.months);await commitPointer(store,JSON.stringify(p));return m;}
+// With `audio`, each reference gets one HEAD instead (rollback only) so a
+// dangling reference cannot stay invisible until playback.
+async function verifyReferences(store,entries,{only=null,audio=false}={}){for(const e of entries){if(only&&!only.has(e.key))continue;const r=await store.read(e.key);if(!r.ok)throw Error('Month reference unavailable');const m=validateMonth(await r.json(),e);if(digest(JSON.stringify(m.audios))!==e.revision)throw Error('Month integrity mismatch');for(const a of m.audios){const key=audioKey(a.opus);if(audio&&!await store.head(key))throw Error('Release audio missing');}}}
+export async function rollbackRelease(store,releaseId){const p=validatePointer({schemaVersion:2,releaseId,key:'releases/'+releaseId+'/manifest.json'});const r=await store.read(p.key);if(!r.ok)throw Error('Release unavailable');const m=validateManifest(await r.json());if(m.revision!==releaseId||digest(JSON.stringify(m.months))!==releaseId)throw Error('Release mismatch');await verifyReferences(store,m.months,{audio:true});await commitPointer(store,JSON.stringify(p));return m;}
 async function commitPointer(store,pointer){await store.write('current.json',pointer);const check=await store.read('current.json');if(!check.ok||JSON.stringify(await check.json())!==pointer)throw Error('Pointer verification failed; re-read current before retry');}

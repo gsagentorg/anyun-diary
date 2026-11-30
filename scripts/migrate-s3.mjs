@@ -43,6 +43,11 @@ const DEFAULT_CACHE_RESERVE_BYTES=512*1024*1024;
 const CACHE_FILE_NAME=/^[a-f0-9]{64}\.opus(\.part)?$/;
 
 const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
+const md5=bytes=>createHash('md5').update(bytes).digest('hex');
+// Only a quoted, single-part ETag is a trustworthy MD5; absent, unquoted,
+// multipart ("<md5>-<parts>") or gateway-specific values are skipped rather
+// than failed. Targets without ETags keep the HEAD length check.
+function etagMd5(etag){if(typeof etag!=='string')return null;const match=/^"([a-f0-9]{32})"$/i.exec(etag.trim());return match?match[1].toLowerCase():null;}
 
 export function parseArgs(argv=process.argv.slice(2)){
   const options={dryRun:false,prune:DEFAULT_PRUNE,pruneExplicit:false,pruneDisabled:false,verifyFull:false,windowDays:undefined,months:undefined,concurrency:DEFAULT_CONCURRENCY,budgetMb:DEFAULT_BUDGET_MB,timeoutMs:DEFAULT_TIMEOUT_MS,cacheDir:undefined,now:undefined,help:false};
@@ -172,9 +177,9 @@ export async function digestBody(body){
   return hash.digest('hex');
 }
 
-function hashFileStream(path){
+function hashFileStream(path,algorithm='sha256'){
   return new Promise((resolveDone,reject)=>{
-    const hash=createHash('sha256');
+    const hash=createHash(algorithm);
     createReadStream(path)
       .on('data',chunk=>hash.update(chunk))
       .on('error',reject)
@@ -233,7 +238,7 @@ export function createAudioCache({dir,statfsFn=statfs,reserveBytes=DEFAULT_CACHE
           liveBytes+=info.size;
           peakBytes=Math.max(peakBytes,liveBytes);
           live.set(hash,info.size);
-          return {path:pathFor(hash),size:info.size,digest:hash,reused:true};
+          return {path:pathFor(hash),size:info.size,digest:hash,md5:await hashFileStream(pathFor(hash),'md5'),reused:true};
         }
       }catch(error){if(error.code!=='ENOENT')throw error;}
       const expected=Number.isInteger(size)&&size>=0?size:0;
@@ -241,10 +246,11 @@ export function createAudioCache({dir,statfsFn=statfs,reserveBytes=DEFAULT_CACHE
       if(free-reserveBytes-liveBytes<expected)throw Error(`Insufficient cache disk space: need ${expected} bytes plus ${reserveBytes} reserve, ${free-liveBytes} free; use --cache-dir on a larger volume or reduce --concurrency`);
       const part=join(root,`${hash}.opus.part`);
       const hasher=createHash('sha256');
+      const md5hasher=createHash('md5');
       let written=0;
       const stream=await download();
       try{
-        await pipeline(stream,new Transform({transform(chunk,_enc,callback){hasher.update(chunk);written+=chunk.length;callback(null,chunk);}}),createWriteStream(part));
+        await pipeline(stream,new Transform({transform(chunk,_enc,callback){hasher.update(chunk);md5hasher.update(chunk);written+=chunk.length;callback(null,chunk);}}),createWriteStream(part));
         await rename(part,pathFor(hash));
       }catch(error){
         await unlink(part).catch(()=>{});
@@ -255,7 +261,7 @@ export function createAudioCache({dir,statfsFn=statfs,reserveBytes=DEFAULT_CACHE
       liveBytes+=written;
       peakBytes=Math.max(peakBytes,liveBytes);
       live.set(hash,written);
-      return {path:pathFor(hash),size:written,digest:hasher.digest('hex'),reused:false};
+      return {path:pathFor(hash),size:written,digest:hasher.digest('hex'),md5:md5hasher.digest('hex'),reused:false};
     },
     async release(hash){
       const counted=live.get(hash)??0;
@@ -303,7 +309,7 @@ export function createS3Backend(options,client=new S3Client({...options.clientOp
       catch(error){throw sdkError(`${label} read`,error);}
     },
     async head(key){
-      try{return {size:Number((await client.send(new HeadObjectCommand({...base,Key:key}))).ContentLength)||0};}
+      try{const value=await client.send(new HeadObjectCommand({...base,Key:key}));return {size:Number(value.ContentLength)||0,etag:value.ETag};}
       catch(error){if(notFound(error))return null;throw sdkError(`${label} head`,error);}
     },
     async put(key,body,contentType,cacheControl){
@@ -355,7 +361,7 @@ export function createBlobBackend({baseUrl,token,access='public',fetcher=fetch,s
       const pathname=validKey(key);
       try{
         const result=await api.head(pathname,{token});
-        return {size:typeof result?.size==='number'&&result.size>=0?result.size:null};
+        return {size:typeof result?.size==='number'&&result.size>=0?result.size:null,etag:result?.etag};
       }
       catch(error){
         if(error&&(error.name==='BlobNotFoundError'||error?.status===404))return null;
@@ -841,9 +847,12 @@ async function syncCachedAudio(object,{source,target,cache,verifyFull,op}){
   };
   const existing=await op(()=>target.head(object.targetKey));
   if(existing){
-    if(!verifyFull)return 'skipped';
-    if(await targetDigest()===hash)return 'skipped';
-    throw Error('Destination differs; existing object not uploaded');
+    // The planned size is already known, so this HEAD also validates the
+    // object: a mismatched size is a damaged/stale upload and gets replaced.
+    const lengthOk=existing.size===null||existing.size===undefined||Number(existing.size)===object.size;
+    if(lengthOk&&!verifyFull)return 'skipped';
+    if(lengthOk&&await targetDigest()===hash)return 'skipped';
+    if(lengthOk)throw Error('Destination differs; existing object not uploaded');
   }
   const entry=await cache.acquire(hash,{
     size:object.size,
@@ -863,7 +872,9 @@ async function syncCachedAudio(object,{source,target,cache,verifyFull,op}){
     try{await op(()=>target.put(object.targetKey,uploadBody,object.contentType,object.cacheControl));}
     catch(error){nodeStream.destroy();throw error;}
     const head=await op(()=>target.head(object.targetKey));
-    if(head&&head.size!==null&&head.size!==entry.size)throw Error('Destination length mismatch');
+    if(head&&head.size!==null&&head.size!==undefined&&Number(head.size)!==entry.size)throw Error('Destination length mismatch');
+    const etag=etagMd5(head?.etag);
+    if(etag&&etag!==entry.md5)throw Error('Destination integrity mismatch');
     if(verifyFull){
       // The verification read comes from the cache file, never a second
       // source download.
@@ -889,7 +900,12 @@ async function syncObject(object,{source,target,retries,sleep,stats,verifyFull,c
   if(expectedHash&&cache&&source.storage==='http')return syncCachedAudio(object,{source,target,cache,verifyFull,op});
 
   const existing=await op(()=>target.head(object.targetKey));
-  if(existing){
+  const existingLength=existing?.size;
+  const lengthOk=existingLength===null||existingLength===undefined||Number(existingLength)===object.size;
+  if(existing&&!lengthOk){
+    // A planned size that disagrees with the stored object means a damaged or
+    // stale upload: re-upload it instead of skipping or aborting the run.
+  }else if(existing){
     // A content-addressed audio key proves the content: HEAD is enough, and
     // only --verify-full is allowed to read the body back.
     if(expectedHash&&!verifyFull)return 'skipped';
@@ -909,15 +925,13 @@ async function syncObject(object,{source,target,retries,sleep,stats,verifyFull,c
   if(expectedHash&&sha256(payload)!==expectedHash)throw Error('Source audio integrity mismatch');
   if(v1Mode&&payload.length!==object.size)throw Error('Source length mismatch');
   await op(()=>target.put(object.targetKey,payload,object.contentType,object.cacheControl));
-  if(v1Mode){
-    const head=await op(()=>target.head(object.targetKey));
-    if(head&&head.size!==null&&head.size!==payload.length)throw Error('Destination length mismatch');
-    if(verifyFull&&sha256(await op(()=>target.get(object.targetKey)))!==sha256(payload))throw Error('Destination integrity mismatch');
-    return 'uploaded';
-  }
-  // No post-upload read-back: a content-addressed object is its own proof, and
-  // --verify-full is the only mode that compares bytes again.
-  if(verifyFull&&sha256(await withRetry(()=>target.get(object.targetKey),{retries,sleep,stats}))!==sha256(payload))throw Error('Target verification failed');
+  // One post-upload HEAD in both branches: metadata only, never the body.
+  const head=await op(()=>target.head(object.targetKey));
+  if(head&&head.size!==null&&head.size!==undefined&&Number(head.size)!==payload.length)throw Error('Destination length mismatch');
+  const etag=etagMd5(head?.etag);
+  if(etag&&etag!==md5(payload))throw Error('Destination integrity mismatch');
+  // --verify-full remains the only mode that compares bytes again.
+  if(verifyFull&&sha256(await op(()=>target.get(object.targetKey)))!==sha256(payload))throw Error(v1Mode?'Destination integrity mismatch':'Target verification failed');
   return 'uploaded';
 }
 

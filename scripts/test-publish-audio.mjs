@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,readFile,readdir,stat,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,readdir,stat,rm,mkdir} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -29,6 +30,19 @@ async function sourcesFor(dir,count,extension='.flac'){
   const audios=[],sources={};
   for(let i=0;i<count;i++){const id=`track-${i}`;const file=join(dir,`source-${i}${extension}`);await writeFile(file,Buffer.from(`original-bytes-${i}`));audios.push({id});sources[id]=file;}
   return {audios,sources};
+}
+
+async function preparedPublication(prefix){
+  const mediaDir=await workspace(prefix+'-media');
+  const now=monthBounds('2026-11').startAt+100;
+  const audios=[],media=new Map();
+  for(let i=0;i<2;i++){
+    const file=join(mediaDir,`track-${i}.opus`);
+    await writeFile(file,Buffer.concat([Buffer.from('OggS'),Buffer.from(`prepared-${i}`)]));
+    const audio={id:`track-${i}`,file:`track-${i}.opus`,title:`Track ${i}`,startAt:now+3600*(i+1),monthId:'2026-11',duration:5,lyrics:[]};
+    audios.push(audio);media.set(audio.id,file);
+  }
+  return {audios,media,now};
 }
 
 test('cache hit: identical sources are not transcoded twice',async()=>{
@@ -80,7 +94,7 @@ test('corrupt or empty cache entries fall back to transcoding',async()=>{
   const {audios,sources}=await sourcesFor(mediaDir,1);
   const fake=fakeMedia();
   const [cachedPath]=[...(await prepareAudio(audios,sources,temp,fake.media,{cacheDir,concurrency:1,encoderSignature:SIGNATURE})).values()];
-  assert.equal((await readdir(cacheDir)).length,1);
+  assert.equal((await readdir(cacheDir)).length,2,'artifact plus its sidecar');
   fake.reset();
   await writeFile(cachedPath,'not-an-ogg-file');
   const repaired=await prepareAudio(audios,sources,temp,fake.media,{cacheDir,concurrency:1,encoderSignature:SIGNATURE});
@@ -90,7 +104,63 @@ test('corrupt or empty cache entries fall back to transcoding',async()=>{
   await writeFile(cachedPath,'');
   await prepareAudio(audios,sources,temp,fake.media,{cacheDir,concurrency:1,encoderSignature:SIGNATURE});
   assert.equal(fake.transcodes().length,1,'empty entry must be re-transcoded');
-  await rm(join(cacheDir,'x.opus'),{force:true});
+});
+
+test('a cache hit requires a matching {size,sha256} sidecar',async()=>{
+  const mediaDir=await workspace('sidecar-sources');
+  const temp=await workspace('sidecar-temp');
+  const cacheDir=join(await workspace('sidecar-cache'),'cache');
+  const {audios,sources}=await sourcesFor(mediaDir,1);
+  const fake=fakeMedia();
+  const [path]=[...(await prepareAudio(audios,sources,temp,fake.media,{cacheDir,concurrency:1,encoderSignature:SIGNATURE})).values()];
+  const meta=path+'.json';
+  const recorded=JSON.parse(await readFile(meta,'utf8'));
+  const bytes=await readFile(path);
+  assert.equal(recorded.size,bytes.length);
+  assert.equal(recorded.sha256,createHash('sha256').update(bytes).digest('hex'),'the sidecar records the produced digest');
+  const cases=[
+    ['missing sidecar',async()=>{await rm(meta,{force:true});}],
+    ['size mismatch',async()=>{await writeFile(meta,JSON.stringify({...recorded,size:recorded.size+1}));}],
+    ['sha256 mismatch',async()=>{await writeFile(meta,JSON.stringify({...recorded,sha256:'0'.repeat(64)}));}]
+  ];
+  for(const [label,mutate] of cases){
+    fake.reset();
+    await mutate();
+    await prepareAudio(audios,sources,temp,fake.media,{cacheDir,concurrency:1,encoderSignature:SIGNATURE});
+    assert.equal(fake.transcodes().length,1,`${label} must re-transcode`);
+    assert.equal(JSON.parse(await readFile(meta,'utf8')).size,bytes.length,`${label}: sidecar rewritten`);
+  }
+  // Same-size corruption is caught by the digest, which the old 4-byte probe missed.
+  fake.reset();
+  const tampered=Buffer.from(bytes);
+  tampered[tampered.length-1]^=0xff;
+  await writeFile(path,tampered);
+  await prepareAudio(audios,sources,temp,fake.media,{cacheDir,concurrency:1,encoderSignature:SIGNATURE});
+  assert.equal(fake.transcodes().length,1,'digest mismatch must re-transcode');
+  assert.deepEqual(await readFile(path),bytes);
+});
+
+test('a failed sidecar write leaves no partial cache entry',async()=>{
+  const mediaDir=await workspace('partial-sources');
+  const temp=await workspace('partial-temp');
+  const cacheDir=join(await workspace('partial-cache'),'cache');
+  const {audios,sources}=await sourcesFor(mediaDir,1);
+  const sourceHash=createHash('sha256').update(await readFile(sources['track-0'])).digest('hex');
+  const key=createHash('sha256').update(sourceHash).update('\0').update(SIGNATURE).digest('hex');
+  await mkdir(cacheDir,{recursive:true});
+  // A directory on the sidecar path makes the final rename fail after the
+  // artifact was already renamed into place: the worst case for the pair.
+  await mkdir(join(cacheDir,key+'.opus.json'));
+  const fake=fakeMedia();
+  const media=await prepareAudio(audios,sources,temp,fake.media,{cacheDir,concurrency:1,encoderSignature:SIGNATURE});
+  assert.equal(fake.transcodes().length,1);
+  const [artifact]=[...media.values()];
+  assert.equal((await readFile(artifact)).subarray(0,4).toString(),'OggS','the run still gets a usable artifact');
+  assert.deepEqual((await readdir(cacheDir)).filter(name=>name!==key+'.opus.json'),[],'no partial cache entry remains');
+  fake.reset();
+  await rm(join(cacheDir,key+'.opus.json'),{recursive:true,force:true});
+  await prepareAudio(audios,sources,temp,fake.media,{cacheDir,concurrency:1,encoderSignature:SIGNATURE});
+  assert.equal(fake.transcodes().length,1,'the leftover was not a hit');
 });
 
 test('opus inputs bypass both ffmpeg and the cache',async()=>{
@@ -137,7 +207,8 @@ test('a second publish over unchanged inputs reads and writes no audio',async()=
   const store={
     async read(key,options){stats.reads++;if(key.startsWith('audio/'))stats.audioReads++;return base.read(key,options);},
     async write(key,bytes,type){stats.writes++;if(key.startsWith('audio/'))stats.audioWrites++;return base.write(key,bytes,type);},
-    async remove(key){return base.remove(key);}
+    async remove(key){return base.remove(key);},
+    async head(key){return base.head(key);}
   };
   const mediaDir=await workspace('republish-media');
   const now=monthBounds('2026-11').startAt+100;
@@ -157,4 +228,48 @@ test('a second publish over unchanged inputs reads and writes no audio',async()=
   assert.equal(stats.audioReads,0,'referenced audio keys are never read');
   assert.equal(stats.audioWrites,0,'already published audio is not uploaded again');
   assert.equal(stats.writes,0,'an unchanged release writes nothing at all');
+});
+
+test('publish proves each upload from PUT metadata or one HEAD',async()=>{
+  const {audios,media,now}=await preparedPublication('verify');
+  const audioKeys=()=>[...media.values()];
+
+  // localStore reports nothing from write(): one HEAD per new audio, no body read.
+  const silentRoot=await workspace('verify-silent');
+  const silentBase=localStore(silentRoot);
+  const heads=[],audioReads=[];
+  const silent={...silentBase,
+    async read(key,options){if(key.startsWith('audio/'))audioReads.push(key);return silentBase.read(key,options);},
+    async head(key){if(key.startsWith('audio/'))heads.push(key);return silentBase.head(key);}};
+  await publish(audios,media,silent,{now});
+  assert.equal(heads.length,2,'one HEAD per newly uploaded audio');
+  assert.equal(audioReads.length,0,'never a body read');
+  assert.equal(new Set(heads).size,2);
+
+  // A store that reports ContentLength+ETag needs no HEAD at all.
+  const etagRoot=await workspace('verify-etag');
+  const etagBase=localStore(etagRoot);
+  const md5=bytes=>createHash('md5').update(bytes).digest('hex');
+  let etagHeads=0;
+  const withEtag={...etagBase,
+    async head(){etagHeads++;throw Error('HEAD must not be needed');},
+    async write(key,bytes,type){await etagBase.write(key,bytes,type);return {ContentLength:Buffer.byteLength(bytes),ETag:'"'+md5(bytes)+'"'};}};
+  await publish(audios,media,withEtag,{now});
+  assert.equal(etagHeads,0,'metadata-verified uploads need no HEAD');
+
+  // A reported length or digest that disagrees with the bytes must fail.
+  for(const [label,response] of [
+    ['length',bytes=>({ContentLength:Buffer.byteLength(bytes)+1})],
+    ['integrity',bytes=>({ETag:'"'+'0'.repeat(32)+'"'})]
+  ]){
+    const badRoot=await workspace('verify-bad-'+label);
+    const badBase=localStore(badRoot);
+    const bad={...badBase,async head(){throw Error('HEAD must not be needed');},async write(key,bytes,type){await badBase.write(key,bytes,type);return response(bytes);}};
+    await assert.rejects(publish(audios,media,bad,{now}),new RegExp(label),label+' mismatch must fail the publish');
+  }
+
+  // A store without write metadata and with an unusable HEAD cannot verify.
+  const blind={...localStore(await workspace('verify-blind')),async write(){},async head(){return null;}};
+  await assert.rejects(publish(audios,media,blind,{now}),/missing|verification/i,'a missing object after upload is caught');
+  assert(audioKeys().length===2);
 });

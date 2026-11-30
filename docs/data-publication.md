@@ -27,7 +27,7 @@ current 仅在 404 时显式兼容旧 manifest.json；损坏/空 current、缺�
 
 命令：npm run data:publish -- --audio-dir YOUR-AUDIO-DIRECTORY-HERE --lrc-dir YOUR-LRC-DIRECTORY-HERE。输入只读；不探查主录像。真实发布另行明确授权。
 
-音频转码可调两个环境变量：`PUBLISH_CONCURRENCY` 是同时运行的 ffmpeg 数（默认 `os.availableParallelism()`，取值 1–64，越界或非整数直接报错）；`PUBLISH_CACHE_DIR` 是内容寻址的 opus 缓存目录（默认 `$XDG_CACHE_HOME/anyun-publish`，即 `~/.cache/anyun-publish`）。缓存键 = 源文件 sha256 + 编码器签名（`ffmpeg -version` 首行与编码参数），命中即整段跳过转码；条目以临时文件同目录 rename 原子落盘，命中校验非空与 `OggS` 头，不符则删除重转。缓存不自动清理、换编码参数会自然产生新键，空间可直接删目录回收。
+音频转码可调两个环境变量：`PUBLISH_CONCURRENCY` 是同时运行的 ffmpeg 数（默认 `os.availableParallelism()`，取值 1–64，越界或非整数直接报错）；`PUBLISH_CACHE_DIR` 是内容寻址的 opus 缓存目录（默认当前 checkout 的 `.publish-cache/`，已由 .gitignore 忽略；不再使用共享的 `~/.cache` 位置）。缓存键 = 源文件 sha256 + 编码器签名（`ffmpeg -version` 首行与编码参数），命中即整段跳过转码；条目与其 `<key>.json` 边车（记录 size 与 sha256）同目录 rename 原子落盘；命中校验边车存在、size 一致且本地 sha256 与记录相符，缺失或不符则删除两者并重转。缓存不自动清理、换编码参数会自然产生新键，空间可直接删目录回收。
 
 ## 本轮验证范围
 
@@ -37,7 +37,7 @@ local 适配器另有端到端验证（`npm run test:local-app`，隔离临时�
 
 ## S3 运维边界
 
-S3 current/legacy manifest PUT 使用 no-cache,max-age=0,must-revalidate，release/month/audio 使用一年 immutable；读取透传类型/长度/ETag/Range/缓存元数据。所有后端共用上传后复读与摘要验证，最后切 pointer 并复读；最后 PUT 超时或复读失败属于结果不确定，必须重读 current 再决定重试。单发布者，无 CAS，不保证多发布者安全。
+S3 current/legacy manifest PUT 使用 no-cache,max-age=0,must-revalidate，release/month/audio 使用一年 immutable；读取透传类型/长度/ETag/Range/缓存元数据。音频上传后只做元数据校验（PUT 的 ContentLength/ETag，不可用时单次 HEAD；ETag 仅接受单段 32 位 MD5，缺失/多段则跳过比较），不回读音频体；月块只复读本次写入的块，release manifest 写后复读校验，最后切 pointer 并复读；最后 PUT 超时或复读失败属于结果不确定，必须重读 current 再决定重试。单发布者，无 CAS，不保证多发布者安全。
 
 回滚命令：npm run data:rollback -- YOUR-RELEASE-HASH-HERE（同一私有存储环境）。仅切指针，不删除历史对象。真实写入另行授权。目标 S3 必须提供对象写后读一致性与原子单对象覆盖；自部署/网关/CDN 的一致性、缓存失效、权限策略、TLS 和音频直连传输行为必须在真实环境另验，本轮仅 mock 与本地 fixture，未接真实 S3。
 

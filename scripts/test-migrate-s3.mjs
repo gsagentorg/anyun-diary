@@ -43,7 +43,7 @@ const bodyToBuffer=async body=>{
   return Buffer.from(body);
 };
 
-function fakeClient({objects=new Map(),calls=[],latency=0,fail=null,getBytes=null,active={current:0,max:0}}={}){
+function fakeClient({objects=new Map(),calls=[],latency=0,fail=null,getBytes=null,etagFor=null,active={current:0,max:0}}={}){
   const toBodyBuffer=bodyToBuffer;
   return {async send(command){
     const name=command.constructor.name;
@@ -62,14 +62,19 @@ function fakeClient({objects=new Map(),calls=[],latency=0,fail=null,getBytes=nul
       }
       if(name==='HeadObjectCommand'){
         if(!objects.has(input.Key))throw {name:'NotFound',$metadata:{httpStatusCode:404}};
-        return {ContentLength:objects.get(input.Key).length};
+        const stored=objects.get(input.Key);
+        return {ContentLength:stored.length,...(etagFor?{ETag:etagFor(input.Key,stored)}:{})};
       }
       if(name==='GetObjectCommand'){
         if(!objects.has(input.Key))throw {name:'NoSuchKey',$metadata:{httpStatusCode:404}};
         const value=getBytes?getBytes(input.Key,objects.get(input.Key)):objects.get(input.Key);
         return {Body:{transformToByteArray:async()=>value}};
       }
-      if(name==='PutObjectCommand'){objects.set(input.Key,await toBodyBuffer(input.Body));return {};}
+      if(name==='PutObjectCommand'){
+        const bytes=await toBodyBuffer(input.Body);
+        objects.set(input.Key,bytes);
+        return etagFor?{ETag:etagFor(input.Key,bytes)}:{};
+      }
       if(name==='DeleteObjectCommand'){objects.delete(input.Key);return {};}
       throw Error('Unexpected command '+name);
     }finally{active.current--;}
@@ -236,6 +241,50 @@ test('uploads are not read back unless --verify-full is requested',async()=>{
   const result=await runWith({source:s3Source(catalog),argv:['--window-days','0','--months','0']});
   assert.equal(result.summary.uploaded,result.summary.objects);
   assert.equal(result.calls.filter(call=>call.name==='GetObjectCommand').length,0,'no object is read back after upload');
+});
+
+test('an existing object whose size differs from the plan is re-uploaded',async()=>{
+  const catalog=makeCatalog();
+  const first=await runWith({source:s3Source(catalog),argv:['--window-days','0']});
+  const plannedAudio=[...first.targetObjects.keys()].find(key=>key.startsWith('backup/audio/'));
+  const size=first.targetObjects.get(plannedAudio).length;
+  // A shorter object under the same content-addressed key is damaged, not a hit.
+  first.targetObjects.set(plannedAudio,Buffer.alloc(size-5,1));
+  first.calls.length=0;
+  const second=await runWith({source:s3Source(catalog),argv:['--window-days','0'],targetObjects:first.targetObjects});
+  assert(putKeys(second.calls).includes(plannedAudio),'a size mismatch must be re-uploaded, not skipped');
+  assert.equal(second.targetObjects.get(plannedAudio).length,size);
+  assert.equal(second.summary.uploaded,1);
+  // Planned month sizes are enforced the same way (no read-back needed).
+  const monthKey=[...second.targetObjects.keys()].find(key=>key.includes('/months/'));
+  second.targetObjects.set(monthKey,Buffer.from('{}'));
+  second.calls.length=0;
+  const third=await runWith({source:s3Source(catalog),argv:['--window-days','0'],targetObjects:second.targetObjects});
+  assert(putKeys(third.calls).includes(monthKey),'a truncated month block must be re-uploaded');
+  const sourceMonth=[...catalog.objects.entries()].find(([key])=>key.endsWith(monthKey.slice('backup/'.length)))?.[1];
+  assert.deepEqual(third.targetObjects.get(monthKey),sourceMonth,'the month block is restored from the source');
+});
+
+test('ETag is compared with the payload MD5 when the target returns one',async()=>{
+  const catalog=makeCatalog();
+  const md5Of=bytes=>createHash('md5').update(bytes).digest('hex');
+  // Correct single-part ETags verify the upload without any read-back.
+  const good=await runWith({source:s3Source(catalog),argv:['--window-days','0'],targetClientOptions:{etagFor:(key,bytes)=>'"'+md5Of(bytes)+'"'}});
+  assert.equal(good.summary.uploaded,good.summary.objects);
+  assert.equal(good.calls.filter(call=>call.name==='GetObjectCommand').length,0);
+  // A wrong ETag must fail before the pointer moves.
+  const badObjects=new Map();
+  await assert.rejects(runWith({source:s3Source(catalog),argv:['--window-days','0'],targetObjects:badObjects,targetClientOptions:{etagFor:()=>'"'+'0'.repeat(32)+'"'}}),/integrity/i);
+  assert(![...badObjects.keys()].some(key=>key.endsWith('current.json')));
+  // Multipart-shaped and absent ETags are skipped, never failed.
+  const multipart=await runWith({source:s3Source(catalog),argv:['--window-days','0'],targetClientOptions:{etagFor:(key,bytes)=>'"'+md5Of(bytes)+'-3"'}});
+  assert.equal(multipart.summary.uploaded,multipart.summary.objects);
+  const absent=await runWith({source:s3Source(catalog),argv:['--window-days','0']});
+  assert.equal(absent.summary.uploaded,absent.summary.objects);
+  // The streaming HTTP-source branch compares the cache file's MD5 too.
+  const streaming=makeCatalog();
+  const mock=startMockApi(streaming);
+  await assert.rejects(runHttp(['--window-days','0'],{catalog:streaming,mock,targetClientOptions:{etagFor:()=>'"'+'1'.repeat(32)+'"'}}),/integrity/i);
 });
 
 test('verification failure never writes current.json',async()=>{

@@ -1,4 +1,4 @@
-import {S3Client,GetObjectCommand,PutObjectCommand,DeleteObjectCommand} from '@aws-sdk/client-s3';
+import {S3Client,GetObjectCommand,HeadObjectCommand,PutObjectCommand,DeleteObjectCommand} from '@aws-sdk/client-s3';
 // Never include configuration values or SDK errors in browser-visible responses/logs.
 export function s3Options(env){
  const pick=(name,legacy)=>env[name]!==undefined?env[name]:env[legacy];
@@ -26,7 +26,10 @@ export function createS3Store(options,validKey,client=new S3Client(options.clien
  if(value.LastModified)headers.set('last-modified',value.LastModified.toUTCString());
  const bytes=value.Body?await value.Body.transformToByteArray():new Uint8Array();signal?.throwIfAborted();return new Response(bytes,{status:value.ContentRange?206:200,headers});
  }catch(e){if(signal?.aborted)signal.throwIfAborted();const status=e.$metadata?.httpStatusCode;if(status===404||e.name==='NoSuchKey')return new Response(null,{status:404});if([403,416].includes(status))return new Response(null,{status});throw Error('S3 read failed');}},
- async write(key,bytes,type='application/json'){try{await client.send(new PutObjectCommand({...object(key),Body:bytes,ContentType:type,CacheControl:objectCacheControl(key)}));}catch{throw Error('S3 write failed');}},
+ // Returns the PutObject response fields so the publisher can verify the write
+ // from metadata (ContentLength/ETag) instead of reading the object back.
+ async write(key,bytes,type='application/json'){try{const value=await client.send(new PutObjectCommand({...object(key),Body:bytes,ContentType:type,CacheControl:objectCacheControl(key)}));return {ETag:value?.ETag,ContentLength:value?.ContentLength};}catch{throw Error('S3 write failed');}},
+ async head(key){try{const value=await client.send(new HeadObjectCommand(object(key)));return {size:Number(value.ContentLength),etag:value.ETag};}catch(e){const status=e.$metadata?.httpStatusCode;if(status===404||e.name==='NoSuchKey'||e.name==='NotFound')return null;throw Error('S3 head failed');}},
  async remove(key){try{await client.send(new DeleteObjectCommand(object(key)));}catch{throw Error('S3 remove failed');}}
  };
 }

@@ -1,4 +1,4 @@
-name: CI
+name: PR Checks
 
 # Owner ruling ⑥: the iOS `--require-swift` variants must run in CI.
 #
@@ -12,9 +12,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [feat/public-v2, main]
-  push:
-    branches: [feat/public-v2]
+    branches: [main]
   workflow_dispatch:
 
 # Superseded pushes to the same ref cancel their in-flight run.

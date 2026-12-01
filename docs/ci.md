@@ -1,7 +1,14 @@
-# CI (`.github/workflows/ci.yml`)
+# PR Checks (`.github/workflows/ci.yml`)
 
-Two jobs, both on pull requests targeting `feat/public-v2` / `main`, pushes to
-`feat/public-v2`, and manual `workflow_dispatch`.
+Two jobs, both on pull requests targeting `main` and manual `workflow_dispatch`.
+`feat/public-v2` was the temporary integration branch and is no longer a trigger.
+
+One workflow rather than two because both jobs run on the same events and the same
+change set: a single `concurrency` group cancels superseded pushes for both together
+(so a fresh Linux result is never paired with a stale Swift one), and the run reports
+as one gate while each job still shows its own result. Split into separate
+`Web Checks` / `Swift Regression Tests` workflows only if the two suites need
+different triggers (e.g. `ios/**` path filters) or a different cadence.
 
 ## `linux` — `ubuntu-latest`
 

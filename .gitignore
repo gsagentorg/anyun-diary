@@ -8,6 +8,9 @@ cap/
 .env
 static/audio/
 scripts/__pycache__/
+
+# Per-checkout audio transcode cache (PUBLISH_CACHE_DIR override allowed).
+.publish-cache/
 RUNBOOK.md
 
 # Legacy generated lyric bundle; current builds carry runtime queue metadata instead.

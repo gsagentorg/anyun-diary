@@ -230,7 +230,7 @@ test('a second publish over unchanged inputs reads and writes no audio',async()=
   assert.equal(stats.writes,0,'an unchanged release writes nothing at all');
 });
 
-test('publish proves each upload from PUT metadata or one HEAD',async()=>{
+test('publish confirms each upload from PUT metadata or one HEAD when reported',async()=>{
   const {audios,media,now}=await preparedPublication('verify');
   const audioKeys=()=>[...media.values()];
 
@@ -268,8 +268,15 @@ test('publish proves each upload from PUT metadata or one HEAD',async()=>{
     await assert.rejects(publish(audios,media,bad,{now}),new RegExp(label),label+' mismatch must fail the publish');
   }
 
-  // A store without write metadata and with an unusable HEAD cannot verify.
+  // A store that answers the existence probe with "absent" is a real failure.
   const blind={...localStore(await workspace('verify-blind')),async write(){},async head(){return null;}};
-  await assert.rejects(publish(audios,media,blind,{now}),/missing|verification/i,'a missing object after upload is caught');
+  await assert.rejects(publish(audios,media,blind,{now}),/missing/i,'a missing object after upload is caught');
+
+  // Verification is best-effort: a store that reports nothing and exposes no
+  // HEAD at all must not fail the publish.
+  const muteBase=localStore(await workspace('verify-mute'));
+  const mute={read:muteBase.read.bind(muteBase),remove:muteBase.remove.bind(muteBase),async write(key,bytes,type){await muteBase.write(key,bytes,type);}};
+  const muteManifest=await publish(audios,media,mute,{now});
+  assert.equal(typeof muteManifest.revision,'string','publish completes without any verification surface');
   assert(audioKeys().length===2);
 });

@@ -33,8 +33,11 @@ const md5hex=bytes=>createHash('md5').update(bytes).digest('hex');
 // multipart ("<md5>-<parts>") or gateway-specific values are skipped, never
 // treated as a failure: the length check still covers those targets.
 function md5Etag(etag){if(typeof etag!=='string')return null;const match=/^"([a-f0-9]{32})"$/i.exec(etag.trim());return match?match[1].toLowerCase():null;}
-// One metadata check per newly uploaded object: the PUT response when the store
-// reports ContentLength/ETag, otherwise a single HEAD. Never a body GET.
+// Best-effort transport check for a newly uploaded object: confirm the target
+// received what was sent when the target reports it (PUT metadata, else one
+// HEAD). A store that reports nothing is not a failure - this mirror is not the
+// only copy - so a missing value is skipped, and only a value that is present
+// and disagrees fails the publish. Never a body GET.
 async function verifyUpload(store,key,bytes,response){
  const expected=md5hex(bytes);
  const etag=md5Etag(response?.ETag);
@@ -42,7 +45,7 @@ async function verifyUpload(store,key,bytes,response){
  const length=response?.ContentLength;
  if(length!==undefined&&length!==null){if(Number(length)!==bytes.length)throw Error('Upload length mismatch');return;}
  if(etag)return;
- if(typeof store.head!=='function')throw Error('Upload verification unavailable');
+ if(typeof store.head!=='function')return;
  const head=await store.head(key);
  if(!head)throw Error('Uploaded object missing');
  if(head.size!==null&&head.size!==undefined&&Number(head.size)!==bytes.length)throw Error('Upload length mismatch');

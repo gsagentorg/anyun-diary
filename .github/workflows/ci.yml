@@ -13,6 +13,8 @@ name: PR Checks
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
 
 # Superseded pushes to the same ref cancel their in-flight run.
@@ -25,7 +27,7 @@ permissions:
 
 jobs:
   linux:
-    name: Linux · check + full test chain
+    name: (Linux) check & test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +45,7 @@ jobs:
         run: npm test
 
   macos:
-    name: macOS · Swift regression (--require-swift)
+    name: (macOS) Swift regression
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

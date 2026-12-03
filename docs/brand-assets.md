@@ -2,9 +2,22 @@
 
 头像与直播间封面属于**运行时数据**，不属于源码或静态资源。构建产物里不再包含任何品牌图；页面在运行时按基址拼 URL 取图。
 
-## 源文件与目录
+## 部署形态与取图路径
 
-- 原生 App（Capacitor 静态壳）里 `/brand/` 同源路由不存在：品牌图跟随用户配置的数据后端基址（`<backend>/brand/`），未配置后端时显示占位，不影响其余功能。
+品牌图只有两个来源：显式 `PUBLIC_BRAND_BASE`，或数据后端同源的 `/brand/<file>` 路由。两种形态的差异只在“基址从哪里来”：
+
+| 形态 | 构建 | 运行时基址 | 更新图片要做什么 |
+| --- | --- | --- | --- |
+| Web（adapter-node / adapter-vercel） | 普通 `npm run build` | ① `PUBLIC_BRAND_BASE`（**服务端运行时环境变量**，改完重启进程即可）② 未设置时同源 `/brand/` | 对 ① 只替换 CDN/对象存储里的图片；对 ② 跑 `npm run brand:publish` 写入存储。都不需要重新构建或部署应用代码。 |
+| Capacitor（adapter-static，`cap/`） | `DEPLOY_TARGET=capacitor npm run build` | `PUBLIC_BRAND_BASE` 在静态构建时被内联进 `/_app/env.js`，上架后不能改；App 内实际走用户配置的数据后端：`<backend>/brand/` | 替换后端存储里的 `brand/` 图片即可，App 不需要重新打包；换后端地址在 App 的设置 sheet 里完成。 |
+
+要点：
+
+- Web 的 `PUBLIC_BRAND_BASE` 是 `$env/dynamic/public`，属于运行时配置；Capacitor 没有服务端，静态构建把该值固化成构建期常量。因此原生 App 不把 `PUBLIC_BRAND_BASE` 当作运行时开关，只把它当“构建时想钉死一个 CDN”的可选项。
+- Capacitor 静态壳里没有同源 `/brand/` 路由；未配置后端时品牌图取 `/brand/` 会 404，按下方降级规则显示占位，不影响其余功能。用户配置后端后，`BrandImage` 的 `src` 变为 `<backend>/brand/<file>`，组件会重置失败计数并重新发起请求。
+- 跨域图片不需要 CORS 响应头（`<img>` 不带 `crossorigin`），任何能匿名 GET 图片的公开源都可用。
+
+## 源文件与目录
 
 - 源文件在 `assets/brand/avatar.png`、`assets/brand/cover.jpg`（git 跟踪，只是发布输入）。
   - `avatar.png` 必须是 **1024×1024、无透明通道的 RGB PNG**（同时是 iOS AppIcon 的源，`npm run icons` / `prebuild` 会校验并复制）。
@@ -48,8 +61,25 @@ npm run brand:publish -- --dir /path/to/brand
 
 `src/lib/components/BrandImage.svelte`：失败后附 `?retry=1` 重试**一次**，仍失败则换成 `role="img"` 的占位块（保留 `alt`/`aria-label`，如头像显示「安」），**不再发起请求**——没有重试风暴，也没有 JS 未捕获异常。浏览器自身对被 abort/404 的资源仍会打一条网络日志，这是浏览器行为，不是应用报错。
 
+`src` 在挂载后变化时（Capacitor 里先无后端、随后配置后端），组件会把尝试计数归零，按新源重新加载；不会因为旧源已经失败到上限而永久停在占位。
+
 ## 验证
 
 - `npm run test:brand`：基址优先级与规范化、URL 拼接与文件名白名单、重试一次后降级、存储键白名单、发布/复读/幂等/非法字节。
+- `npm run test:brand:cors`（需 Chromium + `ws`）：真正的跨源回归。脚本自己起页面源与图片源（图片源**不返回** `Access-Control-Allow-Origin`），验证：
+  - 两张图都从 `PUBLIC_BRAND_BASE` 指定的独立源解码渲染，`src` 的 origin 等于图片源、`<img>` 不带 `crossorigin`；
+  - 只替换图片源字节、同一份 `build/` 与同一个应用进程下重新加载即生效；
+  - 图片源 404 时两张图都降级为占位，每张最多两次请求、占位后不再请求；
+  - 模拟 Capacitor 平台（`globalThis.CapacitorCustomPlatform`）：未配置后端时占位，在后台地址 sheet 里配置后端后品牌图切到 `<backend>/brand/` 并真实渲染。这是 Chromium 模拟，不是真机；Linux 上不编译/运行 iOS。
+
+  运行示例：
+
+  ```bash
+  CHROMIUM_PATH=/path/to/chrome \
+  WS_MODULE=file:///path/to/ws/index.js \
+  npm run test:brand:cors
+  ```
+
+  脚本默认先以 `PUBLIC_LIVE_ROOM_ID=1` 构建（封面所在的直播间区块是构建期开关）；`BRAND_TEST_SKIP_BUILD=1` 可复用现有 `build/`。
 - `npm run test:heatmap`：热力域计算（见下）。
 - 浏览器实测（需 Chromium + `ws`）：`CHROMIUM_PATH=... WS_MODULE=... node scripts/test-brand-heatmap-browser.mjs`，截图落在 agent artifacts 目录。用原生 CDP 而非 playwright（本机 playwright-core 副本的 selector 引擎在实测中不可用）。

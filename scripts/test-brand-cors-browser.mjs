@@ -93,9 +93,36 @@ const imageState = {
   cover: JPEG_1x1,
   missing: false,
   hits: { 'avatar.png': 0, 'cover.jpg': 0 },
+  // 权威源夹具：带任意 Referer 返回 403，无 Referer 返回 200（模拟 B 站 CDN 防盗链）。
+  authoritativeAvatar: png(4, 3, [30, 120, 220]),
+  authoritativeCover: JPEG_1x1,
+  authoritativeMissing: false,
+  hotlinkGuard: false,
+  hotlinkHits: 0,
+  authoritativeHits: { 'avatar.png': 0, 'cover.jpg': 0 },
 };
 const imageServer = http.createServer((req, res) => {
   const path = new URL(req.url, 'http://fixture.invalid').pathname;
+  const authoritativeFile = path.startsWith('/authoritative/') ? path.slice('/authoritative/'.length) : '';
+  if (authoritativeFile === 'avatar.png' || authoritativeFile === 'cover.jpg') {
+    imageState.authoritativeHits[authoritativeFile] += 1;
+    if (imageState.hotlinkGuard && req.headers.referer) {
+      imageState.hotlinkHits += 1;
+      res.writeHead(403, { 'cache-control': 'no-store' });
+      return res.end();
+    }
+    if (imageState.authoritativeMissing) {
+      res.writeHead(404, { 'cache-control': 'no-store' });
+      return res.end();
+    }
+    const bytes = authoritativeFile === 'avatar.png' ? imageState.authoritativeAvatar : imageState.authoritativeCover;
+    res.writeHead(200, {
+      'content-type': authoritativeFile === 'avatar.png' ? 'image/png' : 'image/jpeg',
+      'content-length': String(bytes.length),
+      'cache-control': 'no-store',
+    });
+    return res.end(bytes);
+  }
   const file = path.startsWith('/brand/') ? path.slice('/brand/'.length) : '';
   if (file === 'avatar.png' || file === 'cover.jpg') {
     imageState.hits[file] += 1;
@@ -139,7 +166,7 @@ const handlerMtime = (await stat(handlerPath)).mtimeMs;
 
 // ---------- 应用固定装置：子进程按各自 PUBLIC_BRAND_BASE 启动 ----------
 const appChildren = new Set();
-function startApp({ publicBrandBase }) {
+function startApp({ publicBrandBase, live }) {
   const childCode = [
     "import http from 'node:http';",
     "const { handler } = await import(" + JSON.stringify('file://' + handlerPath) + ");",
@@ -150,7 +177,7 @@ function startApp({ publicBrandBase }) {
     "const server = http.createServer((req, res) => {",
     "  const path = new URL(req.url, 'http://fixture.invalid').pathname;",
     // live:null 走“状态未知”的兜底版式：封面只有一个 <img> 实例，重试次数可精确断言。
-    "  if (path === '/api/live') return json(res, { live: null, title: null, area: null, cover: null, checkedAt: new Date().toISOString() });",
+    "  if (path === '/api/live') return json(res, " + JSON.stringify(live) + ");",
     "  if (path === '/api/current') return json(res, { error: 'fixture' }, 503);",
     "  if (path === '/brand/' || path.startsWith('/brand/')) { res.writeHead(404); return res.end(); }",
     "  Promise.resolve(handler(req, res)).catch(() => { if (!res.headersSent) res.writeHead(500); res.end(); });",
@@ -179,11 +206,24 @@ function startApp({ publicBrandBase }) {
   return { child, origin };
 }
 
-const webApp = startApp({ publicBrandBase: imageOrigin + '/brand/' });
-const nativeApp = startApp({ publicBrandBase: '' });
+const unknownLive = { live: null, title: null, area: null, cover: null, avatar: null, checkedAt: '2026-12-07T00:00:00.000Z' };
+const webApp = startApp({ publicBrandBase: imageOrigin + '/brand/', live: unknownLive });
+const nativeApp = startApp({ publicBrandBase: '', live: unknownLive });
+const authoritativeApp = startApp({
+  publicBrandBase: '',
+  live: {
+    live: false,
+    title: 'fixture',
+    area: null,
+    cover: imageOrigin + '/authoritative/cover.jpg',
+    avatar: imageOrigin + '/authoritative/avatar.png',
+    checkedAt: '2026-12-07T00:00:00.000Z',
+  },
+});
 const webOrigin = await webApp.origin;
 const nativeOrigin = await nativeApp.origin;
-console.log('fixtures: web=' + webOrigin + ' native=' + nativeOrigin + ' brand=' + imageOrigin);
+const authoritativeOrigin = await authoritativeApp.origin;
+console.log('fixtures: web=' + webOrigin + ' native=' + nativeOrigin + ' authoritative=' + authoritativeOrigin + ' brand=' + imageOrigin);
 
 // ---------- 浏览器 ----------
 const chrome = await launchChrome();
@@ -262,7 +302,7 @@ try {
   imageState.avatar = png(3, 4, [30, 30, 220]);
   exceptions.length = 0;
   // 在页面脚本执行前模拟原生平台；并清掉可能残留的后端配置。
-  await page.send('Page.addScriptToEvaluateOnNewDocument', {
+  const capacitorScript = await page.send('Page.addScriptToEvaluateOnNewDocument', {
     source: "try { globalThis.CapacitorCustomPlatform = { name: 'ios' }; localStorage.removeItem('anyun-backend-v1'); } catch (error) {}",
   });
   await page.navigate(nativeOrigin);
@@ -294,12 +334,61 @@ try {
   assert.deepEqual(exceptions, [], '配置后端后不应有未捕获异常');
   ok('Capacitor 形态：配置后端后品牌图切到 <backend>/brand/ 并真实渲染（源变化会重置失败计数）');
 
-  // 失败请求只能落在两个固定源上，没有外部地址
-  const stray = brandRequests.filter((request) => ![imageOrigin, webOrigin, nativeOrigin].includes(request.origin));
+  // 离开 Capacitor 模拟：移除注入脚本，后续 Web 用例不能再被识别成原生。
+  await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: capacitorScript.identifier });
+
+  // ================= E. 权威直播源直连（Referer 防盗链） =================
+  imageState.hotlinkGuard = true;
+  imageState.authoritativeMissing = false;
+  imageState.authoritativeAvatar = png(4, 3, [30, 120, 220]);
+  imageState.hotlinkHits = 0;
+  imageState.authoritativeHits['avatar.png'] = 0;
+  imageState.authoritativeHits['cover.jpg'] = 0;
+  exceptions.length = 0;
+  await page.navigate(authoritativeOrigin);
+  await waitImages(15000);
+  const liveImages = JSON.parse(await imageInfo());
+  const liveAvatar = liveImages.find((i) => i.alt === '安允日记');
+  const liveCover = liveImages.find((i) => i.alt === '直播间封面');
+  assert.ok(liveAvatar && liveCover, '权威源两张图都应渲染: ' + JSON.stringify(liveImages));
+  assert.equal(liveAvatar.src, imageOrigin + '/authoritative/avatar.png');
+  assert.equal(liveCover.src, imageOrigin + '/authoritative/cover.jpg');
+  assert.equal(liveAvatar.nw, 4);
+  assert.equal(liveAvatar.nh, 3);
+  const referrerPolicy = await page.evaluate("Array.from(document.querySelectorAll('[data-brand-image]')).find((i) => i.getAttribute('alt') === '安允日记').getAttribute('referrerpolicy')");
+  assert.equal(referrerPolicy, 'no-referrer');
+  assert.equal(imageState.hotlinkHits, 0, '带 Referer 的请求应被夹具 403；0 次拒绝说明 no-referrer 生效');
+  assert.equal(JSON.parse(await placeholders()).length, 0);
+  ok('权威直播源直连：Referer 防盗链夹具下仍真实渲染，<img> 带 referrerpolicy=no-referrer');
+
+  imageState.authoritativeAvatar = png(6, 8, [220, 120, 30]);
+  await page.navigate(authoritativeOrigin);
+  await waitImages(15000);
+  const replacedLive = JSON.parse(await imageInfo()).find((i) => i.alt === '安允日记');
+  assert.equal(replacedLive.nw, 6);
+  assert.equal(replacedLive.nh, 8);
+  assert.equal(imageState.hotlinkHits, 0);
+  ok('权威直播源替换图片后重载生效（6×8），无需重建');
+
+  imageState.authoritativeMissing = true;
+  imageState.authoritativeHits['avatar.png'] = 0;
+  imageState.authoritativeHits['cover.jpg'] = 0;
+  await page.send('Network.setCacheDisabled', { cacheDisabled: true });
+  await page.navigate(authoritativeOrigin);
+  await page.waitFor("document.querySelectorAll('[data-brand-placeholder]').length === 2", { timeout: 15000, label: '权威源缺图时两张图都降级为占位' });
+  const authFallbacks = JSON.parse(await placeholders());
+  assert.deepEqual(authFallbacks.map((p) => p.label).sort(), ['安允日记', '直播间封面'].sort());
+  assert.equal(await page.evaluate("document.querySelectorAll('[data-brand-image]').length"), 0);
+  assert.ok(imageState.authoritativeHits['avatar.png'] <= 2 && imageState.authoritativeHits['cover.jpg'] <= 2, '权威源每张最多两次请求: ' + JSON.stringify(imageState.authoritativeHits));
+  assert.deepEqual(exceptions, [], '权威源失败不应有未捕获异常');
+  ok('权威直播源缺图时两张图都降级为占位，每张最多两次请求');
+
+  // 品牌请求只能落在固定夹具源上，没有外部地址
+  const stray = brandRequests.filter((request) => ![imageOrigin, webOrigin, nativeOrigin, authoritativeOrigin].includes(request.origin));
   assert.deepEqual(stray, [], '品牌请求只应发往固定装置: ' + JSON.stringify(stray));
   ok('品牌图请求只发生在页面源/图片源之间，无外部地址');
 
-  console.log('brand CORS browser checks passed (' + checks + '): distinct origins, runtime replacement, fallback, Capacitor backend switch');
+  console.log('brand CORS browser checks passed (' + checks + '): distinct origins, runtime replacement, fallback, Capacitor backend switch, authoritative live source');
   console.log('console errors observed: ' + consoleErrors.length + ' (浏览器网络/分析脚本 404，预期噪声)');
 } catch (error) {
   process.exitCode = 1;

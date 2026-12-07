@@ -126,7 +126,7 @@ systemctl --user status anyun-diary-frpc.service   # frpc（独立配置/凭据�
 
 ### 头像与 App 图标（运行时抓取，不进构建产物）
 
-品牌图不是静态资源：源文件在 `assets/brand/`（`avatar.png` 必须 **1024×1024、无透明通道的 RGB PNG**），页面按运行时基址取图——`PUBLIC_BRAND_BASE` > 数据后端同源 `/brand/` > 同源 `/brand/`；同源 `/brand/<file>` 端点从存储 `brand/` 前缀读字节。加载失败重试一次后降级为占位。
+品牌图不是静态资源：默认由 `/api/live` 返回直播间的权威封面/主播头像 URL，页面 `<img>` 直连（`referrerpolicy="no-referrer"`，绕开图片 CDN 的 Referer 防盗链）；接口不可用时才回落到 `PUBLIC_BRAND_BASE` > 数据后端同源 `/brand/` > 同源 `/brand/`。`assets/brand/` 只是发布/兜底输入（`avatar.png` 必须 **1024×1024、无透明通道的 RGB PNG**）。加载失败重试一次后降级为占位。
 Web 的 `PUBLIC_BRAND_BASE` 是运行时环境变量；Capacitor 静态包里它被构建期内联，App 内实际跟随用户配置的数据后端（`<backend>/brand/`），配置后端后无需重装即可换图。
-用 `npm run brand:publish` 把品牌图发布到当前环境存储；`static/` 与构建产物里没有品牌图。跨源回归用 `npm run test:brand:cors`（需 Chromium + `ws`）。详见 [品牌图](docs/brand-assets.md)。
+`npm run brand:publish` 只用于兜底副本；`static/` 与构建产物里没有品牌图。跨源回归用 `npm run test:brand:cors`（需 Chromium + `ws`）。详见 [品牌图](docs/brand-assets.md)。
 `npm run build` 仍会先验证 `assets/brand/avatar.png` 并复制到 iOS AppIcon；也可运行 `npm run icons` 立即同步。

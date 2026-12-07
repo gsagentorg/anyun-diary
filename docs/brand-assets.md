@@ -1,10 +1,10 @@
 # 品牌图：运行时抓取，不进构建产物
 
-头像与直播间封面属于**运行时数据**，不属于源码或静态资源。构建产物里不再包含任何品牌图；页面在运行时按基址拼 URL 取图。
+头像与直播间封面属于**运行时数据**，不属于源码或静态资源。构建产物里不再包含任何品牌图。默认直接从权威源（直播间的房间封面与主播头像）在运行时取图；`/brand/` 与存储副本只作为兜底。
 
 ## 部署形态与取图路径
 
-品牌图只有两个来源：显式 `PUBLIC_BRAND_BASE`，或数据后端同源的 `/brand/<file>` 路由。两种形态的差异只在“基址从哪里来”：
+品牌图优先使用 `/api/live` 返回的权威直播源 URL（房间封面 / 主播头像），其次才是显式 `PUBLIC_BRAND_BASE`，最后是数据后端同源的 `/brand/<file>` 路由。权威源由服务端只解析 URL、不代理字节；页面 `<img>` 直连并带 `referrerpolicy="no-referrer"`（B 站图片 CDN 有 Referer 防盗链：带 Referer 403，不带 200）。
 
 | 形态 | 构建 | 运行时基址 | 更新图片要做什么 |
 | --- | --- | --- | --- |
@@ -15,7 +15,8 @@
 
 - Web 的 `PUBLIC_BRAND_BASE` 是 `$env/dynamic/public`，属于运行时配置；Capacitor 没有服务端，静态构建把该值固化成构建期常量。因此原生 App 不把 `PUBLIC_BRAND_BASE` 当作运行时开关，只把它当“构建时想钉死一个 CDN”的可选项。
 - Capacitor 静态壳里没有同源 `/brand/` 路由；未配置后端时品牌图取 `/brand/` 会 404，按下方降级规则显示占位，不影响其余功能。用户配置后端后，`BrandImage` 的 `src` 变为 `<backend>/brand/<file>`，组件会重置失败计数并重新发起请求。
-- 跨域图片不需要 CORS 响应头（`<img>` 不带 `crossorigin`），任何能匿名 GET 图片的公开源都可用。
+- 跨域图片不需要 CORS 响应头（`<img>` 不带 `crossorigin`），任何能匿名 GET 图片的公开源都可用；权威源的防盗链由 `referrerpolicy="no-referrer"` 解决，不需要服务端代理。
+- 直播接口不可用或字段为空时，才回落到 `PUBLIC_BRAND_BASE` / `<backend>/brand/` / 同源 `/brand/`。
 
 ## 源文件与目录
 
@@ -26,9 +27,10 @@
 
 ## 基址解析（优先级从高到低）
 
-1. `PUBLIC_BRAND_BASE`（`$env/dynamic/public`）：绝对 `http(s)` URL 或同源路径（如 `/assets/brand`）。指向公开 CDN / 对象存储公开域名时用它。
-2. 数据后端基址同源：`<数据后端基址>/brand/`。Web 端数据后端即页面同源，原生 App 用用户已配置的后端，品牌图跟着走同一源。
-3. 同源 `/brand/` 兜底。
+1. `/api/live` 返回的权威直播源：`cover`（房间封面）、`avatar`（主播头像）。可用时直接使用，不经过本服务。
+2. `PUBLIC_BRAND_BASE`（`$env/dynamic/public`）：绝对 `http(s)` URL 或同源路径（如 `/assets/brand`）。指向公开 CDN / 对象存储公开域名时用它。
+3. 数据后端基址同源：`<数据后端基址>/brand/`。Web 端数据后端即页面同源，原生 App 用用户已配置的后端，品牌图跟着走同一源。
+4. 同源 `/brand/` 兜底。
 
 非法值（协议相对 `//host`、相对路径、查询串/hash、URL 内嵌凭据、非 http(s)）一律视为未设置，向后回落，不抛错。实现在 `src/lib/brand.ts`（纯函数，单测覆盖），运行时取值在 `src/lib/brand-runtime.ts`。
 

@@ -44,6 +44,7 @@
     class={cls}
     decoding="async"
     draggable="false"
+    referrerpolicy="no-referrer"
     data-brand-image={alt}
     onerror={failed}
   />

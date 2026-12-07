@@ -66,6 +66,7 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
     title: string | null;
     area: string | null;
     cover: string | null;
+    avatar: string | null;
     checkedAt: string;
   };
   const rawRoomId = (publicEnv as unknown as Record<string, string | undefined>)['PUBLIC_LIVE_ROOM_ID'];
@@ -102,7 +103,7 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
       <div class="flex items-center gap-2">
         <BrandImage
-          src={brandSrc('avatar.png')}
+          src={liveInfo?.avatar || brandSrc('avatar.png')}
           alt="安允日记"
           cls="h-8 w-8 shrink-0 rounded-full border border-base-300 object-cover"
         />
@@ -193,7 +194,7 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
     {:else if liveInfo && liveInfo.live === false}
       <div class="flex items-center gap-3 rounded-lg border border-base-300 px-3 py-2">
         <BrandImage
-          src={brandSrc('cover.jpg')}
+          src={liveInfo?.cover || brandSrc('cover.jpg')}
           alt="直播间封面"
           cls="h-9 w-16 shrink-0 rounded-md object-cover"
         />
@@ -214,7 +215,7 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
       <!-- 兜底：liveInfo 尚未拉到（首次加载/接口瞬时失败）或 live === null → 未开播版式，条不消失 -->
       <div class="flex items-center gap-3 rounded-lg border border-base-300 px-3 py-2">
         <BrandImage
-          src={brandSrc('cover.jpg')}
+          src={liveInfo?.cover || brandSrc('cover.jpg')}
           alt="直播间封面"
           cls="h-9 w-16 shrink-0 rounded-md object-cover"
         />

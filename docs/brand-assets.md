@@ -34,6 +34,7 @@
   3. 写入 gitignore 的 `.cache/brand/avatar.png`，再复制到 `ios/.../AppIcon-512@2x.png`。
 - **乐观缓存**：缓存有效时不联网（本地/离线构建可用）；缓存缺失才抓取；`BRAND_ICON_REFRESH=1` 强制刷新，但抓取失败仍回退到有效缓存。没有缓存又没有 `PUBLIC_LIVE_ROOM_ID` / `BRAND_AVATAR_URL` 时 `npm run icons` 明确失败，不会悄悄用过时副本。
 - 构建前置按目标分流：普通 Web 构建不跑图标；`DEPLOY_TARGET=capacitor` 的构建会自动执行 `npm run icons`（也可显式单独运行）。发布机需有房间号或有效缓存。
+- 缓存清理：`npm run clean` 删除 `build/`、`cap/`、`.svelte-kit/`、`.cache/`（含头像缓存）、`.publish-cache/` 与 `static/native-lyrics.json`；源文件与 `node_modules` 不受影响。
 
 ## 基址解析（优先级从高到低）
 

@@ -20,10 +20,20 @@
 
 ## 源文件与目录
 
-- 源文件在 `assets/brand/avatar.png`、`assets/brand/cover.jpg`（git 跟踪，只是发布输入）。
-  - `avatar.png` 必须是 **1024×1024、无透明通道的 RGB PNG**（同时是 iOS AppIcon 的源，`npm run icons` / `prebuild` 会校验并复制）。
+- 仓库只保留 `assets/brand/cover.jpg` 作为封面兜底/发布输入（git 跟踪）。
+- **头像主图不再入库**。`assets/brand/avatar.png` 已删除；需要时由构建机按权威源抓取到 `.cache/brand/avatar.png`（gitignore）。
 - `static/` 下没有任何品牌图；`npm run build` 的产物（`build/client`、`cap/`）里也不会有。
 - `static/design-variants.html` 是开发用的配色选型文档页，不是品牌资产，保持原样、不参与品牌图发布。
+
+## iOS AppIcon（bundle 内容）
+
+- AppIcon 不是运行时图片：iOS 要求 1024×1024 无透明 RGB PNG 在 app bundle 内，不能从网络动态替换；`setAlternateIconName` 也只能切换已打包的 alternate icon，新增图案仍需重新发版。
+- `npm run icons` 的流程：
+  1. 用 `PUBLIC_LIVE_ROOM_ID`（或 `BRAND_AVATAR_URL`）解析权威主播头像；
+  2. 按 B 站 CDN 的 `@1024w_1024h_1c.png` 处理参数取 **1024×1024 RGB PNG**；
+  3. 写入 gitignore 的 `.cache/brand/avatar.png`，再复制到 `ios/.../AppIcon-512@2x.png`。
+- **乐观缓存**：缓存有效时不联网（本地/离线构建可用）；缓存缺失才抓取；`BRAND_ICON_REFRESH=1` 强制刷新，但抓取失败仍回退到有效缓存。没有缓存又没有 `PUBLIC_LIVE_ROOM_ID` / `BRAND_AVATAR_URL` 时 `npm run icons` 明确失败，不会悄悄用过时副本。
+- 构建前置按目标分流：普通 Web 构建不跑图标；`DEPLOY_TARGET=capacitor` 的构建会自动执行 `npm run icons`（也可显式单独运行）。发布机需有房间号或有效缓存。
 
 ## 基址解析（优先级从高到低）
 
@@ -49,9 +59,12 @@
 ## 发布
 
 ```bash
-# 默认读 assets/brand/，写入当前环境配置的存储（CATALOG_STORAGE=local|blob|s3）
+# 首次先准备头像缓存（PUBLIC_LIVE_ROOM_ID 或 BRAND_AVATAR_URL）；之后可离线复用缓存
+npm run icons
+# 默认：头像读 .cache/brand/avatar.png，封面读 assets/brand/cover.jpg
+# 写入当前环境配置的存储（CATALOG_STORAGE=local|blob|s3）
 npm run brand:publish
-# 指定其他目录
+# 指定其他目录（目录内需同时有 avatar.png 与 cover.jpg）
 npm run brand:publish -- --dir /path/to/brand
 ```
 
@@ -67,7 +80,7 @@ npm run brand:publish -- --dir /path/to/brand
 
 ## 验证
 
-- `npm run test:brand`：基址优先级与规范化、URL 拼接与文件名白名单、重试一次后降级、存储键白名单、发布/复读/幂等/非法字节。
+- `npm run test:brand`：基址优先级与规范化、URL 拼接与文件名白名单、重试一次后降级、存储键白名单、发布/复读/幂等/非法字节；同时跑 `test-app-icon-source`（CDN 1024 PNG 转换、乐观缓存、刷新失败回退、无效图拒绝）。
 - `npm run test:brand:cors`（需 Chromium + `ws`）：真正的跨源回归。脚本自己起页面源与图片源（图片源**不返回** `Access-Control-Allow-Origin`），验证：
   - 两张图都从 `PUBLIC_BRAND_BASE` 指定的独立源解码渲染，`src` 的 origin 等于图片源、`<img>` 不带 `crossorigin`；
   - 只替换图片源字节、同一份 `build/` 与同一个应用进程下重新加载即生效；

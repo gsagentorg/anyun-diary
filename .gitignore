@@ -11,6 +11,9 @@ scripts/__pycache__/
 
 # Per-checkout audio transcode cache (PUBLISH_CACHE_DIR override allowed).
 .publish-cache/
+
+# Build-time fetched assets (authoritative AppIcon avatar, gitignored).
+.cache/
 RUNBOOK.md
 
 # Legacy generated lyric bundle; current builds carry runtime queue metadata instead.

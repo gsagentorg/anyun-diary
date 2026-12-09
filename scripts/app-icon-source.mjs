@@ -1,30 +1,42 @@
 /**
- * AppIcon 权威源：从直播头像 URL 取 1024x1024 RGB PNG，并维护本地构建缓存。
+ * AppIcon 权威源：从直播头像取原图，构建期用 sharp 归一为 1024x1024 RGB PNG，维护本地缓存。
  *
  * 设计：
- * - 仓库不再提交 avatar 主图；首次构建从权威源抓取，写入 .cache/brand/avatar.png（gitignore）。
+ * - 仓库不再提交 avatar 主图；首次构建从权威源抓取原图，缩放后写入 .cache/brand/avatar.png（gitignore）。
  * - 本地构建优先用缓存（不联网、可离线）；缓存缺失才抓取；显式刷新失败时回退到
  *   已有缓存（optimistic），避免网络抖动打断本地构建。
- * - B 站 CDN 支持 @1024w_1024h_1c.png 处理参数，直接返回 1024x1024 RGB PNG；
- *   源是 JPEG 无 alpha，因此输出也无需再去 alpha。
+ * - B 站头像源图常为 512x512，CDN 的 @1024w 处理参数不会把小图放大（实测仍返回 512），
+ *   因此不依赖 CDN 缩放，改由 sharp 本地 resize 到 1024x1024 并 flatten 去 alpha 输出 RGB PNG。
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import sharp from 'sharp';
 
 const PNG_MAGIC = '89504e470d0a1a0a';
 const MAX_BYTES = 8 * 1024 * 1024;
-const ICON_TRANSFORM = '@1024w_1024h_1c.png';
+const ICON_SIZE = 1024;
 
-/** 把直播头像 URL 规范成 1024x1024 PNG 的 CDN 处理 URL。 */
+/**
+ * 规范直播头像 URL：补全协议、去掉 CDN 的 @... 处理后缀取原图。
+ * 返回原始整图地址，缩放由 fetchAvatarSource 用 sharp 完成。
+ */
 export function iconSourceUrl(faceUrl) {
   const raw = typeof faceUrl === 'string' ? faceUrl.trim() : '';
   if (!raw) throw new Error('Missing authoritative avatar URL');
   const absolute = raw.startsWith('//') ? 'https:' + raw : raw;
   const url = new URL(absolute);
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('Avatar URL must be http(s)');
-  // 已有 @... 处理参数时替换，避免叠加。
-  const base = absolute.replace(/@[^/]*$/, '');
-  return base + ICON_TRANSFORM;
+  // 去掉已有的 @... 处理参数，取原尺寸整图。
+  return url.href.replace(/@[^/]*$/, '');
+}
+
+/** 用 sharp 把任意原图归一为 ICON_SIZE 见方的 8-bit RGB PNG（居中缩放裁切、去 alpha）。 */
+async function toIconPng(input) {
+  return sharp(input)
+    .flatten({ background: '#ffffff' })
+    .resize(ICON_SIZE, ICON_SIZE, { fit: 'cover', position: 'centre' })
+    .png()
+    .toBuffer();
 }
 
 /** 校验 AppIcon 源：PNG、1024x1024、8-bit RGB、无 tRNS。 */
@@ -75,7 +87,8 @@ export async function fetchAvatarSource({ url, cachePath, refresh = false, fetch
   const cached = await readValidCache(cachePath);
   if (cached && !refresh) return { bytes: cached, source: 'cache' };
   try {
-    const bytes = await fetchBytes(url, fetchImpl);
+    const raw = await fetchBytes(url, fetchImpl);
+    const bytes = await toIconPng(raw);
     validateIconPng(bytes);
     await mkdir(dirname(cachePath), { recursive: true });
     const tmp = cachePath + '.' + process.pid + '.tmp';

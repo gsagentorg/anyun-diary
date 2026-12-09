@@ -2,7 +2,7 @@
 import {onMount,untrack,tick} from 'svelte';
 import {page} from '$app/state';
 import {player,setPlayerCatalog} from '$lib/player.svelte.ts';
-import {backend,initBackend,fetchIndex,recoverCatalog,loadMonth,currentMonthId,isNativeApp} from '$lib/backend.svelte';
+import {backend,initBackend,fetchIndex,recoverCatalog,loadMonth,currentMonthId,isNativeApp,apiBase} from '$lib/backend.svelte';
 import {browseWindow} from '$lib/supply.js';
 import {theme,toggleTheme} from '$lib/theme.svelte.ts';
 import * as publicEnv from '$env/static/public';
@@ -76,14 +76,16 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
 
   $effect(() => {
     let id: ReturnType<typeof setInterval> | undefined;
-    // App 内没有 /api/live（服务端代理端点），跳过轮询，避免每 60s 白打一次 404
-    if (!LIVE_URL || isNativeApp()) {
+    // 后端同构：原生壳连的是已部署后端，/api/live 在其上存在，统一用 apiBase() 前缀请求
+    // （web 时 apiBase() 为空串即同源）。未配置后端前不打相对路径（会 404 到本地包）。
+    // 读取 backend.base，使 App 内配置后端后本 effect 重跑并起轮询。
+    if (!LIVE_URL || (isNativeApp() && !backend.base)) {
       liveInfo = null;
       return;
     }
     const load = async () => {
       try {
-        const res = await fetch('/api/live');
+        const res = await fetch(apiBase() + '/api/live');
         liveInfo = (await res.json()) as LiveInfo;
       } catch {
         liveInfo = null;
@@ -95,7 +97,7 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
   });
 
 
-</script><svelte:head><title>安允日记</title></svelte:head>
+</script><svelte:head><title>安允日记</title><link rel="icon" href={liveInfo?.avatar || brandSrc('avatar.png')} /></svelte:head>
 <div class="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8 {player.track ? 'pb-32' : ''}">
   <header
     class="sticky top-0 z-30 -mx-4 mb-4 border-b border-base-300 bg-base-100/85 px-4 backdrop-blur sm:-mx-6 sm:mb-6 sm:px-6 lg:-mx-8 lg:px-8"

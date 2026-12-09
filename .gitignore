@@ -14,6 +14,10 @@ scripts/__pycache__/
 
 # Build-time fetched assets (authoritative AppIcon avatar, gitignored).
 .cache/
+
+# Generated AppIcon: sync-app-icon output from the authoritative avatar, rebuilt by the
+# Capacitor build. Not committed to avoid a stale repo copy (Contents.json stays tracked).
+ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
 RUNBOOK.md
 
 # Legacy generated lyric bundle; current builds carry runtime queue metadata instead.

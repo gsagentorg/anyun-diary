@@ -168,3 +168,19 @@ export function peekShuffleNext(
   if (top != null && top >= 0 && top < n && top !== currentPos) return { index: top, reset: false };
   return pickShuffleIndex(keys, playedKeys, currentPos, avoidIdx);
 }
+
+/**
+ * 随机模式下「上一首」会去哪儿：镜像 step(-1) 的回退路径——只看历史栈顶。
+ * 只读，不消耗历史。
+ * @returns 目标下标；单曲队列、空历史或栈顶无效/指向当前项时 null
+ */
+export function peekShufflePrev(
+  history: number[],
+  currentPos: number,
+  size: number,
+): number | null {
+  if (size < 2) return null;
+  const top = history.length ? history[history.length - 1] : null;
+  if (top != null && top >= 0 && top < size && top !== currentPos) return top;
+  return null;
+}

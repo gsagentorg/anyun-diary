@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { pickShuffleIndex, peekShuffleNext, trackKeyOf } from '../src/lib/playlist-core.ts';
+import { pickShuffleIndex, peekShuffleNext, peekShufflePrev, trackKeyOf } from '../src/lib/playlist-core.ts';
 
 // 播放列表：A x2（同名不同场次）、B x2、C、D；开局已播 A（下标0）
 const clips = ['A', 'A', 'B', 'B', 'C', 'D'].map((t, i) => ({ title: t, file: 'f' + i }));
@@ -51,3 +51,13 @@ assert.equal(peekShuffleNext(['T:only'], ['T:only'], 0, []), null, 'one-track qu
 assert.deepEqual(peekShuffleNext([], [], -1, []), null, 'empty list has no next');
 
 console.log('shuffle: peek-next contract passed');
+
+// 5) peekShufflePrev（「上一首」可达性）镜像 step(-1) 的历史栈路径，且不消耗历史
+assert.equal(peekShufflePrev([], 0, 2), null, 'empty history has no prev');
+assert.equal(peekShufflePrev([1], 0, 2), 1, 'valid history top wins');
+assert.equal(peekShufflePrev([0], 0, 2), null, 'self history top ignored');
+assert.equal(peekShufflePrev([9], 0, 2), null, 'out-of-range history top ignored');
+assert.equal(peekShufflePrev([1], 0, 1), null, 'one-track queue has no prev');
+assert.equal(peekShufflePrev([0, 2], 1, 3), 2, 'multi-entry history uses the top');
+
+console.log('shuffle: peek-prev contract passed');

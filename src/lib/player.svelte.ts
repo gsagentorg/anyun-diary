@@ -13,7 +13,7 @@ export function setPlayerCatalog(audios: DiaryAudio[]) {
   if (nativeAudio) void nativeAudio.refresh().catch(() => {});
   if (typeof window !== 'undefined') initSession();
 }
-import { trackKeyOf, pickShuffleIndex, shuffleAvoidIdx, peekShuffleNext } from './playlist-core';
+import { trackKeyOf, pickShuffleIndex, shuffleAvoidIdx, peekShuffleNext, peekShufflePrev } from './playlist-core';
 import { hasLyrics, lyricsFingerprint, lyricDisplayIndexAt, sameTimeGroupBounds } from './lyrics';
 import { SleepAudio } from './sleep-audio';
 import { DEFAULT_SLEEP_CUSTOM, SLEEP_CUSTOM_VERSION, parseSleepCustom, sleepCustomSnapshot, validateSleepCustom, type SleepCustomParameters, isSleepMode, MIN_SLEEP_SECONDS, sleepSeekLimit, type SleepMode } from './sleep-curves';
@@ -648,6 +648,16 @@ export function hasNextTrack(): boolean {
   return cur < n - 1;
 }
 
+/** 「上一首」是否还有去处：随机模式看历史栈（step(-1) 的回退路径），其余按队列位置。
+ * 单曲队列保持禁用。 */
+export function hasPrevTrack(): boolean {
+  if (player.mode === 'random') {
+    return peekShufflePrev(player.history, player.pos, player.playlist.length) != null;
+  }
+  const cur = player.pos >= 0 ? player.pos : 0;
+  return cur > 0;
+}
+
 /** 跳到列表内第 i 项（记录历史与已播曲目，供随机模式去重/回退） */
 function stepTo(i: number) {
   if (i < 0 || i >= player.playlist.length || i === player.pos) return;
@@ -691,9 +701,10 @@ export function step(delta: number) {
       }
       playRandom();
     } else {
-      if (player.pos >= 0) player.shuffleRedo.push(player.pos);
-      const prev = player.history.pop();
+      const prev = peekShufflePrev(player.history, player.pos, player.playlist.length);
       if (prev != null) {
+        player.history.pop();
+        if (player.pos >= 0) player.shuffleRedo.push(player.pos);
         player.pos = prev;
         playCurrent();
       }

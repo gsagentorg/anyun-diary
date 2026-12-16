@@ -63,7 +63,7 @@ class AudioStub {
 }
 globalThis.Audio = AudioStub;
 
-const { player, clearQueue, setPlayMode, cyclePlayMode, onTrackEnded, getAudio, step, hasNextTrack, initSession, scheduleSessionSave, __resetSessionGuardForTest } = await import(
+const { player, clearQueue, setPlayMode, cyclePlayMode, onTrackEnded, getAudio, step, hasNextTrack, hasPrevTrack, initSession, scheduleSessionSave, __resetSessionGuardForTest } = await import(
   '../src/lib/player.svelte.ts'
 );
 
@@ -268,6 +268,59 @@ forceMode('random');
 ok(hasNextTrack() === true, 'shuffle all-same-title pool reset: next available');
 step(1);
 ok(player.pos === 0, 'shuffle all-same-title pool reset: next advances via reset fallback');
+
+// T13 随机模式队头有历史（issue #70）：上一首可用，且 step(-1) 真的回到上一首
+reset();
+forceMode('random');
+player.pos = 0;
+player.track = player.playlist[0];
+player.history = [2];
+player.shuffleRedo = [];
+ok(hasPrevTrack() === true, 'shuffle head with history: prev available');
+step(-1);
+ok(player.pos === 2 && player.track === player.playlist[2], 'shuffle head with history: prev returns to visited track');
+ok(player.shuffleRedo.length === 1 && player.shuffleRedo[0] === 0, 'shuffle prev pushes current onto redo stack');
+
+// T14 随机空历史 + pos>0：上一首禁用，step(-1) 不动且不污染 shuffleRedo
+reset();
+forceMode('random');
+player.pos = 1;
+player.track = player.playlist[1];
+player.history = [];
+player.shuffleRedo = [2];
+ok(hasPrevTrack() === false, 'shuffle empty history: prev disabled');
+step(-1);
+ok(player.pos === 1, 'shuffle empty history: step does not move');
+ok(player.shuffleRedo.length === 1 && player.shuffleRedo[0] === 2, 'shuffle empty history: redo stack unchanged');
+
+// T15 顺序/单曲循环：上一首仍按队列位置
+reset();
+forceMode('sequential');
+player.pos = 0;
+player.track = player.playlist[0];
+player.history = [2];
+ok(hasPrevTrack() === false, 'sequential head: prev disabled even with history');
+player.pos = 1;
+player.track = player.playlist[1];
+ok(hasPrevTrack() === true, 'sequential non-head: prev enabled');
+forceMode('repeat-one');
+player.pos = 0;
+player.track = player.playlist[0];
+ok(hasPrevTrack() === false, 'repeat-one head: prev disabled');
+
+// T16 单曲队列：随机/顺序下上一首都禁用，且不产生 redo 副作用
+reset();
+player.playlist = [tracks[0]];
+player.pos = 0;
+player.track = player.playlist[0];
+player.history = [0];
+player.shuffleRedo = [];
+forceMode('random');
+ok(hasPrevTrack() === false, 'one-track queue: shuffle prev disabled');
+step(-1);
+ok(player.pos === 0 && player.shuffleRedo.length === 0, 'one-track queue: shuffle prev no-op');
+forceMode('sequential');
+ok(hasPrevTrack() === false, 'one-track queue: sequential prev disabled');
 
 console.log(`player-ops: ${pass} checks passed`);
 process.exit(process.exitCode ?? 0);

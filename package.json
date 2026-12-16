@@ -8,12 +8,13 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check",
-    "test": "npm run test:offline-availability && npm run test:runtime-lyrics && npm run test:web-offline && npm run test:catalog-offline && npm run test:background-recovery && npm run test:months && npm run test:catalog && npm run test:lyrics && npm run test:playlist && npm run test:shuffle && npm run test:lane-scale && npm run test:session && npm run test:sleep && npm run test:sleep-custom && npm run test:player-ops && npm run test:native-cache && npm run test:ios-cache && npm run test:native-offline && npm run test:native-audio && npm run test:brand && npm run test:heatmap && npm run test:architecture && npm run test:interactions && npm run test:migrate-s3 && node scripts/test-queue-budget.mjs && npm run test:publish-audio",
+    "test": "npm run test:offline-availability && npm run test:runtime-lyrics && npm run test:web-offline && npm run test:catalog-offline && npm run test:background-recovery && npm run test:months && npm run test:catalog && npm run test:lyrics && npm run test:playlist && npm run test:shuffle && npm run test:lane-scale && npm run test:session && npm run test:slotsync && npm run test:sleep && npm run test:sleep-custom && npm run test:player-ops && npm run test:native-cache && npm run test:ios-cache && npm run test:native-offline && npm run test:native-audio && npm run test:brand && npm run test:heatmap && npm run test:architecture && npm run test:interactions && npm run test:migrate-s3 && node scripts/test-queue-budget.mjs && npm run test:publish-audio",
     "test:lyrics": "vite-node scripts/test-lyrics.mjs && vite-node scripts/test-lyrics-follow.mjs",
     "test:playlist": "vite-node scripts/test-playlist.mjs",
     "test:shuffle": "vite-node scripts/test-shuffle.mjs",
     "test:lane-scale": "vite-node scripts/test-lane-scale.mjs",
     "test:session": "vite-node scripts/test-session.mjs",
+    "test:slotsync": "vite-node scripts/test-slotsync.mjs && vite-node scripts/test-slotsync-session.mjs",
     "test:sleep": "vite-node scripts/test-sleep.mjs",
     "test:sleep-custom": "vite-node scripts/test-sleep-custom.mjs",
     "test:player-ops": "vite-node scripts/test-player-ops.mjs",
@@ -77,7 +78,8 @@
     "@capacitor/ios": "^8.6.0",
     "@vercel/analytics": "^2.0.1",
     "bits-ui": "^2.5.0",
-    "lucide-svelte": "^0.545.0"
+    "lucide-svelte": "^0.545.0",
+    "slotsyncjs": "file:vendor/slotsyncjs"
   },
   "allowScripts": {
     "esbuild@0.28.2": true

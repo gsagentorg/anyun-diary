@@ -15,7 +15,8 @@ import { brandName, brandInitial } from '$lib/brand-name';
 import { brandTagline, liveCopy } from '$lib/brand-copy';
 import ContinuousBrowse from '$lib/ContinuousBrowse.svelte';
 import BrowseSkeleton from '$lib/components/BrowseSkeleton.svelte';
-import {ListMusic,Sun,Moon,Monitor,Search,HardDrive} from 'lucide-svelte';
+import {ListMusic,Sun,Moon,Monitor,Search,HardDrive,Cloud} from 'lucide-svelte';
+import {cloudSync} from '$lib/cloud-sync.svelte';
 import {browser} from '$app/environment';
 import {nativeCacheAvailable} from '$lib/native-cache';
 import {webCacheAvailable} from '$lib/web-audio-cache';
@@ -33,6 +34,7 @@ async function switchView(next:number){
 }
 let view=$state(0),searchOpen=$state(false),playlistOpen=$state(true),selected=$state(currentMonthId());
 let cacheOpen=$state(false);
+let syncOpen=$state(false);
 // Native playback uses its disk cache; browsers use managed complete-file storage.
 const useNativeCache=browser&&nativeCacheAvailable();
 const showCacheEntry=browser&&(useNativeCache||webCacheAvailable());
@@ -156,6 +158,21 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
           {:else if theme.mode === 'light'}<Moon class="h-4 w-4" />
           {:else}<Monitor class="h-4 w-4" />{/if}
         </button>
+        {#if cloudSync.configured}
+          <button
+            class="relative rounded-full border border-base-300 p-1.5 transition hover:border-accent"
+            onclick={() => (syncOpen = true)}
+            aria-label="跨设备同步"
+            title={cloudSync.error ? '跨设备同步：' + cloudSync.error : cloudSync.pending ? '跨设备同步：有待同步改动' : '跨设备同步'}
+          >
+            <Cloud class="h-4 w-4" />
+            {#if cloudSync.auth === 'authenticated' && cloudSync.pending}
+              <span class="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-warning"></span>
+            {:else if cloudSync.error}
+              <span class="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-error"></span>
+            {/if}
+          </button>
+        {/if}
         {#if showCacheEntry}
           <button
             class="rounded-full border border-base-300 p-1.5 transition hover:border-accent"
@@ -263,4 +280,5 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
 {#if player.queueOpen}{#await import('$lib/components/QueueOverlay.svelte') then module}<module.default/>{/await}{/if}
 {#if player.lyricsOpen}{#await import('$lib/components/LyricsSheet.svelte') then module}<module.default/>{/await}{/if}
 {#if cacheOpen&&showCacheEntry}{#if useNativeCache}{#await import('$lib/components/CacheSheet.svelte') then module}<module.default open={cacheOpen} onClose={()=>cacheOpen=false}/>{/await}{:else}{#await import('$lib/components/WebCacheSheet.svelte') then module}<module.default open={cacheOpen} onClose={()=>cacheOpen=false}/>{/await}{/if}{/if}
+{#if syncOpen&&cloudSync.configured}{#await import('$lib/components/SyncSheet.svelte') then module}<module.default bind:open={syncOpen} onClose={()=>syncOpen=false}/>{/await}{/if}
 </div>

@@ -1,0 +1,19 @@
+{
+  "name": "slotsyncjs",
+  "version": "0.1.0",
+  "description": "Browser SDK for SlotSync: OAuth PKCE, IndexedDB cache, and list-reconciliation subscriptions.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "dependencies": {
+    "zstd-codec": "^0.1.5"
+  }
+}

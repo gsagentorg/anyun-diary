@@ -2,7 +2,9 @@
   import { onMount } from 'svelte';
   import SleepCurveEditor from './components/SleepCurveEditor.svelte';
   import { fly } from 'svelte/transition';
-  import { player, step, getAudio, sleep, startSleep, cancelSleep, seekSleepProgress, onTrackEnded, cyclePlayMode, reportPlaybackState, setRate, initRate, initDedup, initMode, initSession, setDedupByName, setShuffleSkipSameTitle, syncLyricMetadata, initSleep, setSleepPreset, setSleepCustom, resetSleepCustom, canStartCustomSleep, hasNextTrack, isVideoTrack } from './player.svelte.ts';
+  import { player, step, getAudio, sleep, startSleep, cancelSleep, seekSleepProgress, onTrackEnded, cyclePlayMode, reportPlaybackState, setRate, initRate, initDedup, initMode, initSession, setDedupByName, setShuffleSkipSameTitle, syncLyricMetadata, initSleep, setSleepPreset, setSleepCustom, resetSleepCustom, canStartCustomSleep, hasNextTrack, isVideoTrack, hydrateTrackAudio } from './player.svelte.ts';
+  import { backend, resolveAudio } from './backend.svelte';
+  import { initCloudSync } from './cloud-sync.svelte';
   import { fmtClockShort, dateCard } from './types';
   import { hasLyrics } from './lyrics';
   import { usesNativeAudio } from './native-audio';
@@ -76,7 +78,22 @@
       : `睡眠时长手柄（未启动），开始后才能拖动调节进度`,
   );
 
-  onMount(() => { initRate(); initDedup(); initMode(); initSession(); initSleep(); });
+  onMount(() => { initRate(); initDedup(); initMode(); initSession(); initSleep(); void initCloudSync(); });
+
+  // Restored-from-cloud tracks carry stable refs only; lazy-load lyrics for the current one.
+  $effect(() => {
+    const track = player.track;
+    void backend.generation;
+    if (!track || (track.audio.lyrics && track.audio.lyrics.length > 0)) return;
+    const id = track.audio.id;
+    const monthId = track.audio.monthId;
+    if (!monthId) return;
+    let cancelled = false;
+    void resolveAudio(id, monthId)
+      .then((audio) => { if (!cancelled && audio) hydrateTrackAudio(id, audio); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  });
 
   $effect(() => {
     const a = getAudio();

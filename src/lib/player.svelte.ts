@@ -12,7 +12,46 @@ export function setPlayerCatalog(audios: DiaryAudio[]) {
   for (const [id,a] of knownSessionAudios) if (!required(a)) knownSessionAudios.delete(id);
   for (const audio of audios) if (required(audio)) knownSessionAudios.set(audio.id, audio);
   if (nativeAudio) void nativeAudio.refresh().catch(() => {});
+  hydratePlaylistLyrics(audios);
   if (typeof window !== 'undefined') initSession();
+}
+
+export type SessionSyncEventKind = 'queue' | 'progress' | 'progress-now' | 'flush';
+let sessionSyncHook: ((kind: SessionSyncEventKind) => void) | null = null;
+/** Cloud sync wires itself here; player never imports the sync module. */
+export function setSessionSyncHook(hook: ((kind: SessionSyncEventKind) => void) | null) {
+  sessionSyncHook = hook;
+}
+function notifySessionSync(kind: SessionSyncEventKind) {
+  try { sessionSyncHook?.(kind); } catch { /* sync is best-effort */ }
+}
+
+/** Fill lyrics for queue entries that were restored from stable cross-device refs. */
+function hydratePlaylistLyrics(audios: DiaryAudio[]) {
+  if (!audios.length || !player.playlist.length) return;
+  let changed = false;
+  for (const track of player.playlist) {
+    if (track.audio.lyrics && track.audio.lyrics.length > 0) continue;
+    const full = audios.find(audio => audio.id === track.audio.id);
+    if (!full || !full.lyrics || full.lyrics.length === 0) continue;
+    track.audio = { ...track.audio, ...JSON.parse(JSON.stringify(full)) };
+    changed = true;
+  }
+  if (changed && player.pos >= 0) player.track = player.playlist[player.pos] ?? null;
+}
+
+/** Hydrate one track on demand (e.g. current old-month track after remote restore). */
+export function hydrateTrackAudio(id: string, full: DiaryAudio): boolean {
+  if (!full || !full.lyrics || full.lyrics.length === 0) return false;
+  let changed = false;
+  for (const track of player.playlist) {
+    if (track.audio.id !== id) continue;
+    if (track.audio.lyrics && track.audio.lyrics.length > 0) continue;
+    track.audio = { ...track.audio, ...JSON.parse(JSON.stringify(full)) };
+    changed = true;
+  }
+  if (changed && player.pos >= 0) player.track = player.playlist[player.pos] ?? null;
+  return changed;
 }
 import { trackKeyOf, pickShuffleIndex, shuffleAvoidIdx, peekShuffleNext } from './playlist-core';
 import { hasLyrics, lyricsFingerprint, lyricDisplayIndexAt, sameTimeGroupBounds } from './lyrics';
@@ -350,15 +389,19 @@ function bindMediaEvents(el: PlayerMedia): void {
     if (el.paused) return;
     player.playing = true;
     setMediaPlaybackState('playing');
+    notifySessionSync('progress-now');
   });
   el.addEventListener('pause', () => {
     player.playing = false;
     setMediaPlaybackState('paused');
+    notifySessionSync('progress-now');
   });
   el.addEventListener('ended', () => {
     player.playing = false;
     setMediaPlaybackState('paused');
+    notifySessionSync('progress-now');
   });
+  el.addEventListener('seeked', () => notifySessionSync('progress-now'));
   el.addEventListener('timeupdate', () => saveSessionProgress());
 }
 
@@ -417,6 +460,7 @@ if (typeof window !== 'undefined' && !usesNativeAudio() && !gAudio.__anyunWatchd
       else setMediaPlaybackState(a && !a.paused ? 'playing' : 'paused');
     } else {
       writeSessionSnapshot(); // 切后台兜底保存
+      notifySessionSync('flush');
     }
   });
 }
@@ -670,6 +714,7 @@ export function clearQueue() {
   // 正在 applyNativeState）任一为假，空队列就到不了原生，原生继续持有曲目，
   // 下一次 publish 会把队列重新带回 UI（真机 #25 症状：只暂停+归零，没清掉）。
   if (native) flushNativeClear();
+  notifySessionSync('queue');
 }
 
 /**
@@ -813,9 +858,11 @@ type SessionSnapshot = {
   dedup: boolean;
   rate: number;
   history?: number[]; redo?: number[]; played?: string[];
+  /** Wall-clock time of this snapshot; used to choose local vs cloud at login. */
+  updatedAt?: number;
 };
 
-function collectSnapshot(): SessionSnapshot | null {
+function collectSnapshot(updatedAt = Date.now()): SessionSnapshot | null {
   if (player.playlist.length === 0) return null;
   const a = usesNativeAudio() ? nativeAudio : gAudio.__anyunAudio;
   return {
@@ -829,12 +876,13 @@ function collectSnapshot(): SessionSnapshot | null {
     dedup: player.dedupByName,
     rate: player.playbackRate,
     history: [...player.history], redo: [...player.shuffleRedo], played: [...player.playedTitles],
+    updatedAt,
   };
 }
 
-function writeSessionSnapshot() {
+function writeSessionSnapshot(updatedAt?: number) {
   if (typeof window === 'undefined' || nativeBootstrapPending) return;
-  const snap = collectSnapshot();
+  const snap = collectSnapshot(updatedAt);
   try {
     if (snap) window.localStorage.setItem(SESSION_KEY, JSON.stringify(snap));
     else window.localStorage.removeItem(SESSION_KEY);
@@ -843,9 +891,23 @@ function writeSessionSnapshot() {
   }
 }
 
+/** Timestamp of the last local session snapshot (0 when absent/legacy). */
+export function readLocalSessionUpdatedAt(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(SESSION_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as { updatedAt?: unknown };
+    return typeof parsed?.updatedAt === 'number' && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** 变更后去抖保存（队列/开关类变更调用） */
 export function scheduleSessionSave() {
   syncNative();
+  notifySessionSync('queue');
   if (typeof window === 'undefined') return;
   if (sessionSaveTimer) clearTimeout(sessionSaveTimer);
   sessionSaveTimer = setTimeout(writeSessionSnapshot, 300);
@@ -857,6 +919,7 @@ export function saveSessionProgress() {
   if (now - lastProgressSave < 5000) return;
   lastProgressSave = now;
   writeSessionSnapshot();
+  notifySessionSync('progress');
 }
 
 function validSnapshotTrack(t: unknown): t is Track {
@@ -995,7 +1058,109 @@ export function initSession() {
   }
 
   // 关页兜底（pagehide 是移动端唯一可靠的卸载点；visibilitychange 在看门狗块里）
-  window.addEventListener('pagehide', () => writeSessionSnapshot());
+  window.addEventListener('pagehide', () => {
+    writeSessionSnapshot();
+    notifySessionSync('flush');
+  });
+}
+
+/** Cross-device state applied from SlotSync (always paused; never auto-plays). */
+export interface SyncedPlaybackState {
+  queue: Track[];
+  cur: number;
+  t: number;
+  mode: PlayMode;
+  skipSame: boolean;
+  dedup: boolean;
+  rate: number;
+  history: number[];
+  redo: number[];
+  played: string[];
+  updatedAt: number;
+}
+
+export function applySyncedState(state: SyncedPlaybackState): void {
+  if (!state || !Array.isArray(state.queue)) throw new Error('无效的同步状态');
+  if (sessionSaveTimer) { clearTimeout(sessionSaveTimer); sessionSaveTimer = null; }
+  if (state.queue.length === 0) {
+    clearQueue();
+    return;
+  }
+  const tracks = state.queue;
+  const cur = Number.isInteger(state.cur) && state.cur >= 0 && state.cur < tracks.length ? state.cur : -1;
+  player.playlist = tracks;
+  player.pos = cur;
+  player.track = tracks[cur] ?? null;
+  const indices = (value: unknown) => Array.isArray(value)
+    ? value.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < tracks.length)
+    : [];
+  player.history = indices(state.history);
+  player.shuffleRedo = indices(state.redo);
+  player.playedTitles = Array.isArray(state.played) ? state.played.filter(x => typeof x === 'string') : [];
+  player.mode = isPlayMode(state.mode) ? state.mode : 'sequential';
+  player.shuffle = player.mode === 'random';
+  player.shuffleSkipSameTitle = state.skipSame !== false;
+  player.dedupByName = state.dedup !== false;
+  if (Number.isFinite(state.rate) && state.rate > 0) player.playbackRate = clampRate(state.rate);
+  player.sessionRestored = true;
+  player.loading = false;
+  player.playing = false;
+  player.error = '';
+
+  try {
+    window.localStorage.setItem(MODE_KEY, player.mode);
+    window.localStorage.setItem(RATE_KEY, String(player.playbackRate));
+    window.localStorage.setItem(DEDUP_KEY, player.dedupByName ? '1' : '0');
+    window.localStorage.setItem(SKIP_SAME_KEY, player.shuffleSkipSameTitle ? '1' : '0');
+  } catch { /* optional */ }
+
+  if (cur >= 0) {
+    const a = ensureAudio();
+    a.pause();
+    a.src = audioUrl(tracks[cur].audio.opus);
+    const t0 = Number.isFinite(state.t) && state.t > 0 ? state.t : 0;
+    const onMeta = () => {
+      a.removeEventListener('loadedmetadata', onMeta);
+      try {
+        const d = Number.isFinite(a.duration) ? a.duration : 0;
+        a.currentTime = d > 0 ? Math.min(t0, Math.max(0, d - 0.5)) : t0;
+      } catch { /* ignore */ }
+      setMediaPlaybackState('paused');
+    };
+    a.addEventListener('loadedmetadata', onMeta);
+    a.load();
+  } else {
+    setMediaPlaybackState('none');
+  }
+  writeSessionSnapshot(state.updatedAt);
+}
+
+/** Apply a remote paused progress reading to the current (already matching) track. */
+export function applySyncedProgress(id: string | null, t: number, updatedAt: number): boolean {
+  if (sessionSaveTimer) { clearTimeout(sessionSaveTimer); sessionSaveTimer = null; }
+  const current = player.track;
+  if (!id || !current || current.audio.id !== id) return false;
+  if (!Number.isFinite(t) || t < 0) return false;
+  const media = getAudio();
+  if (!media.paused) return false; // never yank a locally playing device
+  let saved = false;
+  const apply = () => {
+    try {
+      const d = Number.isFinite(media.duration) ? media.duration : 0;
+      media.currentTime = d > 0 ? Math.min(t, Math.max(0, d - 0.5)) : t;
+    } catch { /* ignore */ }
+    saved = true;
+    writeSessionSnapshot(updatedAt);
+  };
+  if (Number.isFinite(media.duration) && media.duration > 0) apply();
+  else {
+    const onMeta = () => {
+      media.removeEventListener('loadedmetadata', onMeta);
+      apply();
+    };
+    media.addEventListener('loadedmetadata', onMeta);
+  }
+  return saved || true;
 }
 
 /** 停掉当前曲并清空当前项（不清队列）：URL 范围接管等场景用 */

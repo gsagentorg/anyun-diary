@@ -43,7 +43,7 @@ const bodyToBuffer=async body=>{
   return Buffer.from(body);
 };
 
-function fakeClient({objects=new Map(),calls=[],latency=0,fail=null,getBytes=null,active={current:0,max:0}}={}){
+function fakeClient({objects=new Map(),calls=[],latency=0,fail=null,getBytes=null,etagFor=null,active={current:0,max:0}}={}){
   const toBodyBuffer=bodyToBuffer;
   return {async send(command){
     const name=command.constructor.name;
@@ -62,14 +62,19 @@ function fakeClient({objects=new Map(),calls=[],latency=0,fail=null,getBytes=nul
       }
       if(name==='HeadObjectCommand'){
         if(!objects.has(input.Key))throw {name:'NotFound',$metadata:{httpStatusCode:404}};
-        return {ContentLength:objects.get(input.Key).length};
+        const stored=objects.get(input.Key);
+        return {ContentLength:stored.length,...(etagFor?{ETag:etagFor(input.Key,stored)}:{})};
       }
       if(name==='GetObjectCommand'){
         if(!objects.has(input.Key))throw {name:'NoSuchKey',$metadata:{httpStatusCode:404}};
         const value=getBytes?getBytes(input.Key,objects.get(input.Key)):objects.get(input.Key);
         return {Body:{transformToByteArray:async()=>value}};
       }
-      if(name==='PutObjectCommand'){objects.set(input.Key,await toBodyBuffer(input.Body));return {};}
+      if(name==='PutObjectCommand'){
+        const bytes=await toBodyBuffer(input.Body);
+        objects.set(input.Key,bytes);
+        return etagFor?{ETag:etagFor(input.Key,bytes)}:{};
+      }
       if(name==='DeleteObjectCommand'){objects.delete(input.Key);return {};}
       throw Error('Unexpected command '+name);
     }finally{active.current--;}
@@ -212,6 +217,8 @@ test('a second run skips matching objects (resumable)',async()=>{
   assert.equal(second.summary.uploaded,0);
   assert.equal(second.summary.skipped,second.summary.objects);
   assert.equal(putKeys(second.calls).length,0);
+  // Content-addressed audio: the existing key is the proof, so the body is never read.
+  assert.equal(second.calls.filter(call=>call.name==='GetObjectCommand'&&call.input.Key.endsWith('.opus')).length,0);
 });
 
 test('hash mismatch in an existing target object triggers re-upload',async()=>{
@@ -229,13 +236,64 @@ test('hash mismatch in an existing target object triggers re-upload',async()=>{
   assert.deepEqual(second.targetObjects.get(monthKey),original);
 });
 
+test('uploads are not read back unless --verify-full is requested',async()=>{
+  const catalog=makeCatalog({monthsSpec:[{id:'2026-11',rows:[{title:'New'}]}]});
+  const result=await runWith({source:s3Source(catalog),argv:['--window-days','0','--months','0']});
+  assert.equal(result.summary.uploaded,result.summary.objects);
+  assert.equal(result.calls.filter(call=>call.name==='GetObjectCommand').length,0,'no object is read back after upload');
+});
+
+test('an existing object whose size differs from the plan is re-uploaded',async()=>{
+  const catalog=makeCatalog();
+  const first=await runWith({source:s3Source(catalog),argv:['--window-days','0']});
+  const plannedAudio=[...first.targetObjects.keys()].find(key=>key.startsWith('backup/audio/'));
+  const size=first.targetObjects.get(plannedAudio).length;
+  // A shorter object under the same content-addressed key is damaged, not a hit.
+  first.targetObjects.set(plannedAudio,Buffer.alloc(size-5,1));
+  first.calls.length=0;
+  const second=await runWith({source:s3Source(catalog),argv:['--window-days','0'],targetObjects:first.targetObjects});
+  assert(putKeys(second.calls).includes(plannedAudio),'a size mismatch must be re-uploaded, not skipped');
+  assert.equal(second.targetObjects.get(plannedAudio).length,size);
+  assert.equal(second.summary.uploaded,1);
+  // Planned month sizes are enforced the same way (no read-back needed).
+  const monthKey=[...second.targetObjects.keys()].find(key=>key.includes('/months/'));
+  second.targetObjects.set(monthKey,Buffer.from('{}'));
+  second.calls.length=0;
+  const third=await runWith({source:s3Source(catalog),argv:['--window-days','0'],targetObjects:second.targetObjects});
+  assert(putKeys(third.calls).includes(monthKey),'a truncated month block must be re-uploaded');
+  const sourceMonth=[...catalog.objects.entries()].find(([key])=>key.endsWith(monthKey.slice('backup/'.length)))?.[1];
+  assert.deepEqual(third.targetObjects.get(monthKey),sourceMonth,'the month block is restored from the source');
+});
+
+test('ETag is compared with the payload MD5 when the target returns one',async()=>{
+  const catalog=makeCatalog();
+  const md5Of=bytes=>createHash('md5').update(bytes).digest('hex');
+  // Correct single-part ETags verify the upload without any read-back.
+  const good=await runWith({source:s3Source(catalog),argv:['--window-days','0'],targetClientOptions:{etagFor:(key,bytes)=>'"'+md5Of(bytes)+'"'}});
+  assert.equal(good.summary.uploaded,good.summary.objects);
+  assert.equal(good.calls.filter(call=>call.name==='GetObjectCommand').length,0);
+  // A wrong ETag must fail before the pointer moves.
+  const badObjects=new Map();
+  await assert.rejects(runWith({source:s3Source(catalog),argv:['--window-days','0'],targetObjects:badObjects,targetClientOptions:{etagFor:()=>'"'+'0'.repeat(32)+'"'}}),/integrity/i);
+  assert(![...badObjects.keys()].some(key=>key.endsWith('current.json')));
+  // Multipart-shaped and absent ETags are skipped, never failed.
+  const multipart=await runWith({source:s3Source(catalog),argv:['--window-days','0'],targetClientOptions:{etagFor:(key,bytes)=>'"'+md5Of(bytes)+'-3"'}});
+  assert.equal(multipart.summary.uploaded,multipart.summary.objects);
+  const absent=await runWith({source:s3Source(catalog),argv:['--window-days','0']});
+  assert.equal(absent.summary.uploaded,absent.summary.objects);
+  // The streaming HTTP-source branch compares the cache file's MD5 too.
+  const streaming=makeCatalog();
+  const mock=startMockApi(streaming);
+  await assert.rejects(runHttp(['--window-days','0'],{catalog:streaming,mock,targetClientOptions:{etagFor:()=>'"'+'1'.repeat(32)+'"'}}),/integrity/i);
+});
+
 test('verification failure never writes current.json',async()=>{
   const catalog=makeCatalog();
   const before=snapshot(catalog.objects);
   const targetObjects=new Map();
   await assert.rejects(runWith({
     source:s3Source(catalog),
-    argv:['--window-days','0','--concurrency','1'],
+    argv:['--window-days','0','--concurrency','1','--verify-full'],
     targetObjects,
     targetClientOptions:{getBytes:(key,value)=>key.includes('/months/')?Buffer.from('{}'):value}
   }),/Target verification failed/);
@@ -367,7 +425,8 @@ test('429/5xx retries stop at the configured cap',async()=>{
   const targetObjects=new Map();
   const targetClient=fakeClient({objects:targetObjects,calls,fail:name=>name==='GetObjectCommand'?{$metadata:{httpStatusCode:503}}:null});
   const target=createS3Backend(targetOptions({...TARGET_ENV,TARGET_S3_PREFIX:'backup/'}),targetClient);
-  await assert.rejects(run(['--window-days','0','--concurrency','1'],{}, {source:s3Source(catalog),target,now:NOW,retries:2,sleep:async()=>{},log:()=>{},warn:()=>{}}),/HTTP 503/);
+  // Only --verify-full reads objects back, so that is the mode that retries GETs.
+  await assert.rejects(run(['--window-days','0','--concurrency','1','--verify-full'],{}, {source:s3Source(catalog),target,now:NOW,retries:2,sleep:async()=>{},log:()=>{},warn:()=>{}}),/HTTP 503/);
   assert.equal(calls.filter(call=>call.name==='GetObjectCommand').length,3);
 });
 
@@ -377,7 +436,7 @@ test('non-retryable 4xx fails immediately',async()=>{
   const targetObjects=new Map();
   const targetClient=fakeClient({objects:targetObjects,calls,fail:name=>name==='GetObjectCommand'?{$metadata:{httpStatusCode:400}}:null});
   const target=createS3Backend(targetOptions({...TARGET_ENV,TARGET_S3_PREFIX:'backup/'}),targetClient);
-  await assert.rejects(run(['--window-days','0','--concurrency','1'],{}, {source:s3Source(catalog),target,now:NOW,retries:5,sleep:async()=>{},log:()=>{},warn:()=>{}}),/HTTP 400/);
+  await assert.rejects(run(['--window-days','0','--concurrency','1','--verify-full'],{}, {source:s3Source(catalog),target,now:NOW,retries:5,sleep:async()=>{},log:()=>{},warn:()=>{}}),/HTTP 400/);
   assert.equal(calls.filter(call=>call.name==='GetObjectCommand').length,1);
 });
 
@@ -633,6 +692,8 @@ test('verify-full compares full digests and skips matching objects',async()=>{
   assert.equal(second.summary.skipped,second.summary.objects);
   assert.equal(putKeys(second.calls).length,0);
   assert(second.calls.filter(call=>call.name==='GetObjectCommand').length>=second.summary.objects-1);
+  // --verify-full is the one mode that still reads audio bodies back.
+  assert(second.calls.some(call=>call.name==='GetObjectCommand'&&call.input.Key.endsWith('.opus')));
 });
 
 test('verify-full rejects a differing existing object without re-uploading',async()=>{

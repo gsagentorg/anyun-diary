@@ -11,6 +11,7 @@ import {
   normalizeBrandBase,
   resolveBrandBase,
 } from '../src/lib/brand.ts';
+import { mapLiveBrandImages, normalizeLiveImageUrl } from '../src/lib/live-brand.ts';
 import { BRAND_CONTENT_TYPES, brandKey, brandResponse } from '../src/lib/server/brand.mjs';
 import { localStore, validKey } from '../src/lib/server/storage.mjs';
 import { publishBrand, digest } from '../scripts/publish-brand.mjs';
@@ -51,6 +52,30 @@ await ck('两者皆空 → 同源兜底 /brand/', () => {
   assert.equal(resolveBrandBase(null, null), '/brand/');
 });
 await ck('显式非法时回落到数据后端（不抛错）', () => assert.equal(resolveBrandBase('//evil.example.com', 'https://api.example.com'), 'https://api.example.com/brand/'));
+
+// ---------- /api/live 权威图片 URL 映射 ----------
+await ck('live 映射：room.user_cover -> cover，anchor.info.face -> avatar', () => {
+  const mapped = mapLiveBrandImages(
+    { code: 0, data: { user_cover: 'https://i0.hdslb.com/bfs/live/a.jpg' } },
+    { code: 0, data: { info: { face: 'https://i1.hdslb.com/bfs/face/b.jpg' } } },
+  );
+  assert.deepEqual(mapped, {
+    cover: 'https://i0.hdslb.com/bfs/live/a.jpg',
+    avatar: 'https://i1.hdslb.com/bfs/face/b.jpg',
+  });
+});
+await ck('live 映射：缺字段/空响应为 null', () => {
+  assert.deepEqual(mapLiveBrandImages({}, null), { cover: null, avatar: null });
+  assert.deepEqual(mapLiveBrandImages(null, { data: { info: {} } }), { cover: null, avatar: null });
+  assert.deepEqual(mapLiveBrandImages({ data: { user_cover: '' } }, { data: { info: { face: null } } }), { cover: null, avatar: null });
+});
+await ck('live 映射：协议相对地址补 https，非 http(s) 拒绝', () => {
+  assert.equal(normalizeLiveImageUrl('//i0.hdslb.com/bfs/live/a.jpg'), 'https://i0.hdslb.com/bfs/live/a.jpg');
+  assert.equal(normalizeLiveImageUrl('http://cdn.example/a.jpg'), 'http://cdn.example/a.jpg');
+  assert.equal(normalizeLiveImageUrl('javascript:alert(1)'), null);
+  assert.equal(normalizeLiveImageUrl('data:image/png;base64,xx'), null);
+  assert.equal(normalizeLiveImageUrl('   '), null);
+});
 
 // ---------- URL 拼接 ----------
 await ck('brandAssetUrl 拼接白名单文件', () => {

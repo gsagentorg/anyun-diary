@@ -4,7 +4,8 @@ import {s3Options,s3ObjectKey} from './s3-store.mjs';
 
 // 媒体对象键：音频 audio/<64hex>.opus，视频 video/<64hex>.(mp4|webm|mov|m4v)。
 const MEDIA_KEY=/^(?:audio\/[a-f0-9]{64}\.opus|video\/[a-f0-9]{64}\.(?:mp4|webm|mov|m4v))$/;
-const MEDIA_PUBLIC_KEY=/^(?:[A-Za-z0-9_-]+\/)*(?:audio\/[a-f0-9]{64}\.opus|video\/[a-f0-9]{64}\.(?:mp4|webm|mov|m4v))$/;
+// Legacy/blob public keys may be bare <hash>.opus or objects/<hash>.opus; video keeps its prefix.
+const MEDIA_PUBLIC_KEY=/^(?:[A-Za-z0-9_-]+\/)*(?:(?:audio\/)?[a-f0-9]{64}\.opus|video\/[a-f0-9]{64}\.(?:mp4|webm|mov|m4v))$/;
 const MEDIA_TYPES={opus:'audio/ogg',mp4:'video/mp4',webm:'video/webm',mov:'video/quicktime',m4v:'video/x-m4v'};
 export const mediaContentType=key=>MEDIA_TYPES[key.slice(key.lastIndexOf('.')+1)]??'application/octet-stream';
 export function audioKey(key){if(typeof key!=='string'||!MEDIA_KEY.test(key))throw Error('Invalid audio key');return key;}

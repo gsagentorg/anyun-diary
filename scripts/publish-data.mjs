@@ -19,13 +19,15 @@ export function retainedAudios(audios,{now=Date.now()/1000,maxMonths=0}={}){cons
 export async function preparePublicationAudio(audios,sources,temp,options={},prepare=prepareAudio){return prepare(audios,sources,temp,execute,options);}
 // The codec arguments below are part of the cache key, so changing encoding parameters can never reuse a stale artifact.
 const CODEC_ARGS=['-vn','-c:a','libopus','-b:a','96k'];
+const VIDEO_CODEC_ARGS=['-c:v','h264_videotoolbox','-q:v','80','-c:a','aac','-b:a','160k','-movflags','+faststart','-f','mp4'];
+const VIDEO_CT={mp4:'video/mp4',webm:'video/webm',mov:'video/quicktime',m4v:'video/x-m4v'};
 const MAX_CONCURRENCY=64;
 export function resolveConcurrency(value=process.env.PUBLISH_CONCURRENCY){if(value===undefined||value===null||value==='')return Math.max(1,Math.min(MAX_CONCURRENCY,availableParallelism()));const parsed=Number(String(value).trim());if(!Number.isInteger(parsed)||parsed<1||parsed>MAX_CONCURRENCY)throw Error('PUBLISH_CONCURRENCY must be an integer from 1 to '+MAX_CONCURRENCY);return parsed;}
 // The cache is per checkout: a shared home-directory cache made two working
 // trees of the same repo poison each other, and it lived outside the ignore
 // rules. PUBLISH_CACHE_DIR still overrides.
 export function resolveCacheDir(value=process.env.PUBLISH_CACHE_DIR){if(value!==undefined&&value!==null&&value!==''){if(typeof value!=='string')throw Error('PUBLISH_CACHE_DIR must be a directory path');return value;}return join(process.cwd(),'.publish-cache');}
-async function encoderSignature(executeMedia){try{const {stdout}=await executeMedia('ffmpeg',['-version'],{maxBuffer:262144});const version=String(stdout==null?'':stdout).split('\n')[0].trim();return version?'ffmpeg '+version+' | '+CODEC_ARGS.join(' '):null;}catch{return null;}}
+async function encoderSignature(executeMedia,includeVideo=false){try{const {stdout}=await executeMedia('ffmpeg',['-version'],{maxBuffer:262144});const version=String(stdout==null?'':stdout).split('\n')[0].trim();if(!version)return null;const codecArgs=includeVideo?[...CODEC_ARGS,...VIDEO_CODEC_ARGS]:CODEC_ARGS;return 'ffmpeg '+version+' | '+codecArgs.join(' ');}catch{return null;}}
 async function sourceDigest(file){const hash=createHash('sha256');await pipeline(createReadStream(file),hash);return hash.digest('hex');}
 function cacheKey(sourceHash,signature){return createHash('sha256').update(sourceHash).update('\0').update(signature).digest('hex');}
 const md5hex=bytes=>createHash('md5').update(bytes).digest('hex');
@@ -87,20 +89,27 @@ export async function prepareAudio(audios,sources,temp,executeMedia=execute,opti
   const concurrency=resolveConcurrency(options.concurrency==null?process.env.PUBLISH_CONCURRENCY:options.concurrency);
   const cacheDir=options.cacheDir==null?resolveCacheDir():options.cacheDir;
   for(const a of audios)if(!sources[a.id])throw Error('Missing audio source');
-  const passThrough=a=>String(sources[a.id]).toLowerCase().endsWith('.opus');
+  const isVideo=a=>a.kind==='video';
+  const passThrough=a=>!isVideo(a)&&String(sources[a.id]).toLowerCase().endsWith('.opus');
   // Probe the encoder signature once per run, and only when a real transcode is needed.
-  const signature=audios.some(a=>!passThrough(a))?(options.encoderSignature==null?await encoderSignature(executeMedia):options.encoderSignature):null;
+  const signature=audios.some(a=>!passThrough(a))?(options.encoderSignature==null?await encoderSignature(executeMedia,audios.some(isVideo)):options.encoderSignature):null;
   if(signature)await mkdir(cacheDir,{recursive:true});
   const prepared=await mapLimit(audios,concurrency,async(a,index)=>{
     const original=sources[a.id];
     if(passThrough(a))return original;
+    const video=isVideo(a);
+    const ext=video?'.mp4':'.opus';
     let key=null,target=null;
-    if(signature){key=cacheKey(await sourceDigest(original),signature);target=join(cacheDir,key+'.opus');if(await validCached(target))return target;await dropCacheEntry(target);}
-    const output=signature?join(cacheDir,key+'.'+randomBytes(6).toString('hex')+'.part.opus'):join(temp,index+'.opus');
-    try{await executeMedia('ffmpeg',['-nostdin','-v','error','-i',original,...CODEC_ARGS,output],{maxBuffer:1048576});if(!signature)return output;
+    if(signature){key=cacheKey(await sourceDigest(original),signature);target=join(cacheDir,key+ext);if(await validCached(target))return target;await dropCacheEntry(target);}
+    const output=signature?join(cacheDir,key+'.'+randomBytes(6).toString('hex')+'.part'+ext):join(temp,index+ext);
+    const args=video
+      ?['-nostdin','-stats','-v','error','-i',original,...VIDEO_CODEC_ARGS,output]
+      :['-nostdin','-stats','-v','error','-i',original,...CODEC_ARGS,output];
+    if(video)console.error('[publish] transcode '+index+'/'+(audios.length-1)+': '+(a.title??original));
+    try{await executeMedia('ffmpeg',args,{maxBuffer:1048576,stdio:'inherit'});if(!signature)return output;
       try{await commitCacheEntry(output,target);return target;}
       catch{ // No valid cache entry is left behind; this run still publishes the artifact.
-        const fallback=join(temp,'uncached-'+key+'.'+randomBytes(6).toString('hex')+'.opus');
+        const fallback=join(temp,'uncached-'+key+'.'+randomBytes(6).toString('hex')+ext);
         try{await rename(output,fallback);}catch{await rename(target,fallback);}
         await dropCacheEntry(target);return fallback;}
     }catch(error){if(signature)await rm(output,{force:true}).catch(()=>{});throw error;}
@@ -113,6 +122,6 @@ export async function prepareAudio(audios,sources,temp,executeMedia=execute,opti
 export async function referencedAudioKeys(store,previous,audios){const keys=new Set();if(!previous)return keys;const months=new Set(audios.map(a=>monthId(a.startAt)));for(const entry of previous.months){if(!months.has(entry.id))continue;const r=await store.read(entry.key);if(!r.ok)throw Error('Previous month unavailable');const block=validateMonth(await r.json(),entry);for(const a of block.audios)keys.add(audioKey(a.opus));}return keys;}
 // `options.previous` may be the previous release manifest, null, or a Set of audio keys
 // that are already published; omitted means "load it from the current pointer".
-export async function publish(audios,media,store,options={}){const {previous:given,audioKeys,...rest}=options;const previous=given instanceof Set?await loadPrevious(store):given===undefined?await loadPrevious(store):given;const referenced=audioKeys??(given instanceof Set?given:await referencedAudioKeys(store,previous,audios));const uploaded=new Map();for(const a of audios){const bytes=await readFile(media.get(a.id));if(bytes.subarray(0,4).toString()!=='OggS')throw Error('Invalid Opus');const key='audio/'+digest(bytes)+'.opus';uploaded.set(a.id,{...a,opus:key});if(referenced.has(key))continue;const response=await store.write(key,bytes,'audio/ogg');await verifyUpload(store,key,bytes,response);}return publishMonths(audios.map(a=>uploaded.get(a.id)??a),store,{...rest,previous});}
+export async function publish(audios,media,store,options={}){const {previous:given,audioKeys,...rest}=options;const previous=given instanceof Set?await loadPrevious(store):given===undefined?await loadPrevious(store):given;const referenced=audioKeys??(given instanceof Set?given:await referencedAudioKeys(store,previous,audios));const uploaded=new Map();for(const a of audios){const source=media.get(a.id);const bytes=await readFile(source);let key,type;if(a.kind==='video'){const ext=source.slice(source.lastIndexOf('.')+1).toLowerCase();type=VIDEO_CT[ext];if(!type)throw Error('Unsupported video type');key='video/'+digest(bytes)+'.'+ext;}else{if(bytes.subarray(0,4).toString()!=='OggS')throw Error('Invalid Opus');key='audio/'+digest(bytes)+'.opus';type='audio/ogg';}uploaded.set(a.id,{...a,opus:key});if(referenced.has(key))continue;const response=await store.write(key,bytes,type);await verifyUpload(store,key,bytes,response);}return publishMonths(audios.map(a=>uploaded.get(a.id)??a),store,{...rest,previous});}
 export async function run(args=process.argv.slice(2),env=process.env){const options={};for(let i=0;i<args.length;i++){if(!['--audio-dir','--lrc-dir'].includes(args[i])||!args[i+1]||args[i+1].startsWith('--'))throw Error('Usage: --audio-dir DIRECTORY --lrc-dir DIRECTORY');options[args[i]]=args[++i];}if(!options['--audio-dir']||!options['--lrc-dir'])throw Error('Both source directories required');const maxMonths=maxQueryMonths(env.MAX_QUERY_MONTHS),store=configuredStore(env);const result=await execute('python3',[join(dirname(fileURLToPath(import.meta.url)),'derive-catalog.py'),options['--audio-dir'],options['--lrc-dir']],{env,maxBuffer:64*1024*1024});const {audios,sources}=JSON.parse(result.stdout);const temp=await mkdtemp(join(tmpdir(),'diary-publish-'));try{const publicationOptions={maxMonths,now:Date.now()/1000,concurrency:resolveConcurrency(env.PUBLISH_CONCURRENCY),cacheDir:resolveCacheDir(env.PUBLISH_CACHE_DIR)};const media=await preparePublicationAudio(audios,sources,temp,publicationOptions);const manifest=await publish(audios,media,store,publicationOptions);console.log(JSON.stringify({revision:manifest.revision,months:manifest.months.length}));}finally{await rm(temp,{recursive:true,force:true});}}
-if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))run().catch(()=>{console.error('Publication failed; verify source inputs and storage configuration. Re-read manifest before retrying an uncertain write.');process.exitCode=1;});
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))run().catch(e=>{console.error('Publication failed:',e?.message??String(e));console.error('Verify source inputs and storage configuration. Re-read manifest before retrying an uncertain write.');process.exitCode=1;});

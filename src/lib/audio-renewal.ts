@@ -8,7 +8,10 @@ import { acquireCachedAudio, hasCachedAudioSync, invalidateCachedAudio, prepareW
  primeWebAudioCacheIndex(); // 预热缓存索引：让后续换曲能同步判定命中、彻底跳过 resolve 请求。
  const play=a.play.bind(a),pause=a.pause.bind(a),load=a.load.bind(a);
  let stable='',resolved='',expiresAt:number|null=null,epoch=0,intent=false,replacing=false,attempts=0,pending:Promise<void>|undefined,controller:AbortController|undefined,blob:{url:string,release:()=>void}|null=null;
- const stableSource=()=>{const raw=a.getAttribute?.('src')||a.src||'';if(/\/api\/audio\/[a-f0-9]{64}\.opus$/.test(raw))return raw;try{const u=new URL(raw);return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password&&!u.search&&!u.hash&&/\.(?:opus|ogg|oga|mp3|m4a|aac|wav|weba|flac)$/i.test(u.pathname)?raw:'';}catch{return '';}};
+ // 稳定媒体键：音频 /api/audio/<hash>.opus，视频 /api/video/<hash>.<ext>。
+ const API_MEDIA=/\/api\/(?:audio\/[a-f0-9]{64}\.opus|video\/[a-f0-9]{64}\.(?:mp4|webm|mov|m4v))$/;
+ const VIDEO_MEDIA=/\/api\/video\//;
+ const stableSource=()=>{const raw=a.getAttribute?.('src')||a.src||'';if(API_MEDIA.test(raw))return raw;try{const u=new URL(raw);return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password&&!u.search&&!u.hash&&/\.(?:opus|ogg|oga|mp3|m4a|aac|wav|weba|flac|mp4|webm|mov|m4v)$/i.test(u.pathname)?raw:'';}catch{return '';}};
  const expired=()=>expiresAt!==null&&Date.now()+5000>=expiresAt;
  const valid=(v:number,id:string)=>v===epoch&&id===identity();
  async function renew(force=false) {
@@ -24,7 +27,7 @@ import { acquireCachedAudio, hasCachedAudioSync, invalidateCachedAudio, prepareW
   };
   pending=(async()=>{
    // Legacy direct public audio has no resolve endpoint, but can still be cached.
-   if(!/\/api\/audio\/[a-f0-9]{64}\.opus$/.test(stable)){
+   if(!API_MEDIA.test(stable)){
     const prepared=await prepareWebAudio(stable,{signal:myController.signal});
     if(!valid(version,id)){prepared.release();return;}
     resolved=prepared.url;expiresAt=null;
@@ -32,24 +35,28 @@ import { acquireCachedAudio, hasCachedAudioSync, invalidateCachedAudio, prepareW
     else prepared.release();
     return;
    }
-   // ① 先发起同步可见的探测准备：索引/Blob 注册表已知命中时完全不碰网络；否则立即启动 resolve fetch
-   //   （保持调用方对「play 同步发出首个请求」的既有语义），后台并行查缓存，命中则中止该请求、改用 Blob。
-   const cachedPromise=acquireCachedAudio(stable).catch(()=>null);
    const startResolve=()=>{const c=new AbortController();let timedOut=false;myController.signal.addEventListener('abort',()=>c.abort(),{once:true});
     const t=setTimeout(()=>{timedOut=true;c.abort();},12000);
     const p=fetch(stable+'?resolve=1',{cache:'no-store',signal:c.signal}).catch(error=>{if(timedOut&&(error as DOMException)?.name==='AbortError')throw Error('音频地址更新超时');throw error;}).finally(()=>clearTimeout(t));
     void p.catch(()=>{}); return {promise:p,controller:c};};
-   let attempt=hasCachedAudioSync(stable)?null:startResolve();
-   const handle=await cachedPromise;
-   if(handle){
-    if(attempt){void attempt.promise.catch(()=>{});attempt.controller.abort();attempt=null;}
-    if(!valid(version,id)){handle.release();return;}
-    let served=false;
-    try{served=await swap(handle.url);}catch{/* 缓存条目读坏/加载失败 → 丢弃后落回在线路径 */}
-    if(served&&valid(version,id)){const previous=blob;blob=handle;previous?.release();resolved=handle.url;expiresAt=null;attempts=0;return;}
-    handle.release();await invalidateCachedAudio(stable).catch(()=>{});
-    if(!valid(version,id))return;
-    attempt=startResolve();
+   let attempt:{promise:Promise<Response>,controller:AbortController}|null=null;
+   // 视频不进完整文件离线缓存（web-audio-cache 只认音频键），直接走在线 resolve。
+   if(!VIDEO_MEDIA.test(stable)){
+    // ① 先发起同步可见的探测准备：索引/Blob 注册表已知命中时完全不碰网络；否则立即启动 resolve fetch
+    //   （保持调用方对「play 同步发出首个请求」的既有语义），后台并行查缓存，命中则中止该请求、改用 Blob。
+    const cachedPromise=acquireCachedAudio(stable).catch(()=>null);
+    attempt=hasCachedAudioSync(stable)?null:startResolve();
+    const handle=await cachedPromise;
+    if(handle){
+     if(attempt){void attempt.promise.catch(()=>{});attempt.controller.abort();attempt=null;}
+     if(!valid(version,id)){handle.release();return;}
+     let served=false;
+     try{served=await swap(handle.url);}catch{/* 缓存条目读坏/加载失败 → 丢弃后落回在线路径 */}
+     if(served&&valid(version,id)){const previous=blob;blob=handle;previous?.release();resolved=handle.url;expiresAt=null;attempts=0;return;}
+     handle.release();await invalidateCachedAudio(stable).catch(()=>{});
+     if(!valid(version,id))return;
+     attempt=startResolve();
+    }
    }
    // ② 在线 resolve（有超时/abort 上限，防后台挂起）。
    if(!attempt)attempt=startResolve();
@@ -60,7 +67,7 @@ import { acquireCachedAudio, hasCachedAudioSync, invalidateCachedAudio, prepareW
     expiresAt=value.expiresAt;resolved=url.href;
     if(!await swap(url.href))return;
     // ③ 播放链路已就绪，才在后台发起完整下载；去重与并发上限在缓存层内部；换曲（本 epoch 的 controller 被 abort）自动取消。
-    void prepareWebAudio(stable,{signal:myController.signal}).then(prepared=>prepared.release()).catch(()=>{});
+    if(!VIDEO_MEDIA.test(stable))void prepareWebAudio(stable,{signal:myController.signal}).then(prepared=>prepared.release()).catch(()=>{});
    } finally {attempt=null;}
   })().finally(()=>{if(version===epoch){replacing=false;pending=undefined;}});return pending;
  }

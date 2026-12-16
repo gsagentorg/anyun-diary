@@ -2,6 +2,7 @@ import {assertQueueBudget} from './queue-budget.js';
 import {attachAudioRenewal} from './audio-renewal';
 import type { Audio as DiaryAudio, PlaybackAudio, Track } from './types';
 import { audioUrl, dateCard } from './types';
+import { brandName } from './brand-name';
 export function setPlayerCatalog(audios: DiaryAudio[]) {
   // Loaded months do not define queue membership.
   // Retain only references required by a pending v1 queue, never the visited catalog.
@@ -31,7 +32,7 @@ let nativeQueueMapped = false;
 let nativeSleepRevision = '';
 function nativeConfig() {
   return {
-    queue: player.playlist.map(t => ({ id: t.nativeQueueId ?? t.queueEntryId, audio: JSON.parse(JSON.stringify(t.audio)), url: audioUrl(t.audio.opus), title: t.audio.title || '（未识别）', key: trackKey(t), lyrics: t.audio.lyrics ?? [], clipDuration: (t.audio.duration ?? 0), album: typeof t.audio.startAt === 'number' && Number.isFinite(t.audio.startAt) ? `安允日记 · ${dateCard(t.audio.startAt).md}` : '安允日记' })),
+    queue: player.playlist.map(t => ({ id: t.nativeQueueId ?? t.queueEntryId, audio: JSON.parse(JSON.stringify(t.audio)), url: audioUrl(t.audio.opus), title: t.audio.title || '（未识别）', key: trackKey(t), lyrics: t.audio.lyrics ?? [], clipDuration: (t.audio.duration ?? 0), album: typeof t.audio.startAt === 'number' && Number.isFinite(t.audio.startAt) ? `${brandName()} · ${dateCard(t.audio.startAt).md}` : brandName() })),
     pos: player.track ? player.pos : -1, shuffle: player.mode === 'random', skipSame: player.shuffleSkipSameTitle,
     repeatOne: player.mode === 'repeat-one',
     history: [...player.history], redo: [...player.shuffleRedo], played: [...player.playedTitles], rate: player.playbackRate,
@@ -108,6 +109,7 @@ export const player = $state<{
   playedTitles: string[]; // 已播曲目的「曲目标识」（同名歌曲视为同一首，随机不再抽）
   queueOpen: boolean; // 播放队列叠层开关
   playbackRate: number; // 播放倍速（clamp 到 [0.01, 8]）
+  mediaEpoch: number; // 媒体元素切换代次（视频画面组件挂载后递增，供底栏重新绑定）
   dedupByName: boolean; // 随机去重：同名不同词是否算重复（true=同名即同曲，不重抽）
   shuffleSkipSameTitle: boolean; // 随机抽歌时是否回避与已播曲目同名的歌（独立于上面的身份判定）
   shuffleRedo: number[]; // 随机模式「下一曲」回退栈：上一曲压入当前曲，下一曲优先弹回（先入后出）
@@ -126,6 +128,7 @@ export const player = $state<{
   playedTitles: [],
   queueOpen: false,
   playbackRate: 1,
+  mediaEpoch: 0,
   dedupByName: true,
   shuffleSkipSameTitle: true,
   shuffleRedo: [],
@@ -265,6 +268,11 @@ function trackKey(t: Track): string {
 /** 音频单例挂 globalThis：HMR 重载本模块也不会产生第二实例（防叠播） */
 const gAudio = globalThis as typeof globalThis & {
   __anyunAudio?: HTMLAudioElement;
+  /** 视频轨使用页面上真正的 <video> 元素（由视频画面组件注册），与音频单例互斥。 */
+  __anyunVideo?: HTMLVideoElement;
+  /** 当前已绑定事件/源的媒体元素。 */
+  __anyunBound?: PlayerMedia;
+  __anyunBoundEvents?: WeakSet<EventTarget>;
   /** 看门狗去重 + 指向最新模块的纠偏函数（HMR 后仍纠正当前 state） */
   __anyunFixFake?: () => void;
   __anyunWatchdog?: boolean;
@@ -272,6 +280,95 @@ const gAudio = globalThis as typeof globalThis & {
   __anyunSleepAudio?: SleepAudio;
   __anyunSyncSleep?: () => void;
 };
+
+/** 媒体元素：音频与视频共用同一套播放控制（play/pause/currentTime/playbackRate）。 */
+export type PlayerMedia = HTMLAudioElement | HTMLVideoElement;
+
+/** 当前轨是否为视频。 */
+export function isVideoTrack(t: Track | null | undefined): boolean {
+  return !!t && t.audio.kind === 'video';
+}
+
+/** 视频画面组件挂载时注册 <video>；播放器随后把当前视频轨切到这个元素上。 */
+export function registerVideoElement(el: HTMLVideoElement): void {
+  gAudio.__anyunVideo = el;
+  el.preload = 'metadata';
+  el.playsInline = true;
+  attachAudioRenewal(el, () => player.track?.queueEntryId ?? '', message => { player.error = message; player.loading = false; });
+  bindMediaEvents(el);
+  player.mediaEpoch += 1;
+  if (isVideoTrack(player.track)) rebindMediaElement();
+}
+
+export function unregisterVideoElement(): void {
+  gAudio.__anyunVideo = undefined;
+  player.mediaEpoch += 1;
+}
+
+/** 视频轨要换到（或换回）当前媒体的元素：切源但保留进度与播放意图。 */
+function rebindMediaElement(): void {
+  const t = player.track;
+  if (!t) return;
+  const target = currentMedia();
+  if (gAudio.__anyunBound === target) return;
+  const previous = gAudio.__anyunBound;
+  const position = previous && Number.isFinite(previous.currentTime) ? previous.currentTime : 0;
+  const wasPlaying = previous ? !previous.paused : player.playing;
+  const rate = player.playbackRate;
+  gAudio.__anyunBound = target;
+  if (previous) {
+    try {
+      previous.pause();
+    } catch {
+      /* 忽略 */
+    }
+    previous.removeAttribute?.('src');
+  }
+  target.playbackRate = rate;
+  target.src = audioUrl(t.audio.opus);
+  target.load();
+  target.addEventListener('loadedmetadata', () => {
+    if (position > 0) {
+      try {
+        target.currentTime = Math.min(position, Number.isFinite(target.duration) ? target.duration : position);
+      } catch {
+        /* 少数 UA 拒绝写进度 */
+      }
+    }
+    if (wasPlaying) void target.play().catch(() => { player.playing = false; });
+  }, { once: true });
+}
+
+/** 媒体事件绑定：真实播放状态 → player.playing / 进度快照；同一元素只绑定一次。 */
+function bindMediaEvents(el: PlayerMedia): void {
+  gAudio.__anyunBoundEvents ??= new WeakSet();
+  if (gAudio.__anyunBoundEvents.has(el)) return;
+  gAudio.__anyunBoundEvents.add(el);
+  el.addEventListener('play', () => {
+    gAudio.__anyunSyncSleep?.();
+    void gAudio.__anyunSleepAudio?.resume();
+    if (el.paused) return;
+    player.playing = true;
+    setMediaPlaybackState('playing');
+  });
+  el.addEventListener('pause', () => {
+    player.playing = false;
+    setMediaPlaybackState('paused');
+  });
+  el.addEventListener('ended', () => {
+    player.playing = false;
+    setMediaPlaybackState('paused');
+  });
+  el.addEventListener('timeupdate', () => saveSessionProgress());
+}
+
+/** 当前该用哪个媒体元素：视频轨且画面组件已挂载 → <video>，否则音频单例。 */
+function currentMedia(): PlayerMedia {
+  void player.mediaEpoch; // 画面组件注册/注销后重新求值
+  const t = player.track;
+  if (isVideoTrack(t) && gAudio.__anyunVideo) return gAudio.__anyunVideo;
+  return ensureAudio();
+}
 
 function ensureAudio(): HTMLAudioElement {
   if (usesNativeAudio()) {
@@ -284,22 +381,7 @@ function ensureAudio(): HTMLAudioElement {
     attachAudioRenewal(a,()=>player.track?.queueEntryId??'',message=>{player.error=message;player.loading=false;});
     a.playbackRate = player.playbackRate; // 创建时即应用当前倍速
     // 一次性绑定：audio 的真实播放状态 → player.playing（M4 状态真实）
-    a.addEventListener('play', () => {
-      gAudio.__anyunSyncSleep?.();
-      void gAudio.__anyunSleepAudio?.resume();
-      if (a.paused) return;
-      player.playing = true;
-      setMediaPlaybackState('playing');
-    });
-    a.addEventListener('pause', () => {
-      player.playing = false;
-      setMediaPlaybackState('paused');
-    });
-    a.addEventListener('ended', () => {
-      player.playing = false;
-      setMediaPlaybackState('paused');
-    });
-    a.addEventListener('timeupdate', () => saveSessionProgress());
+    bindMediaEvents(a);
     gAudio.__anyunAudio = a;
   }
   return gAudio.__anyunAudio;
@@ -307,7 +389,7 @@ function ensureAudio(): HTMLAudioElement {
 
 /** 假播放纠偏：状态说在播、音频却 paused（移动端切后台被系统抢占/被其它媒体打断）→ 立即改回未播放 */
 function fixFakePlaying() {
-  const a = gAudio.__anyunAudio;
+  const a = gAudio.__anyunBound;
   if (!a || !player.track || !player.playing) return;
   if (a.paused) player.playing = false;
 }
@@ -349,6 +431,10 @@ function playCurrent() {
   player.track = t;
   player.loading = true;
   const a = getAudio(); // Resume a suspended gain graph within the track-selection gesture.
+  if (gAudio.__anyunBound && gAudio.__anyunBound !== a) {
+    try { gAudio.__anyunBound.pause(); } catch { /* 忽略 */ }
+  }
+  gAudio.__anyunBound = a;
   a.src = audioUrl(t.audio.opus);
   a.load();
   a.play().catch((e) => { if(player.track?.queueEntryId!==t.queueEntryId)return;player.loading=false;player.playing=false;player.error=e?.name==='NotAllowedError'?'队列已就绪，点击播放': '播放未能开始，请点击播放重试'; });
@@ -367,8 +453,8 @@ function buildMetadata(t: Track, lyricText: string | null): MediaMetadata {
   // owner 2026-11-01：iOS 对每次元数据更新都会重取 artwork 造成封面闪烁 → 不再提供专辑图
   return new MediaMetadata({
     title: lyricText ?? name,
-    artist: lyricText != null ? name : '安允日记',
-    album: md ? `安允日记 · ${md}` : '安允日记',
+    artist: lyricText != null ? name : brandName(),
+    album: md ? `${brandName()} · ${md}` : brandName(),
   });
 }
 
@@ -914,7 +1000,7 @@ export function initSession() {
 
 /** 停掉当前曲并清空当前项（不清队列）：URL 范围接管等场景用 */
 export function stopCurrent() {
-  const a = getAudio();
+  const a = gAudio.__anyunBound ?? getAudio();
   a.pause();
   a.removeAttribute('src');
   player.track = null;
@@ -925,10 +1011,11 @@ export function stopCurrent() {
   scheduleSessionSave();
 }
 
-export function getAudio(): HTMLAudioElement {
+/** 当前媒体元素（视频轨且画面已挂载时返回 <video>）。 */
+export function getAudio(): PlayerMedia {
   // UI/MediaSession callers reach this within a play gesture, before audio.play().
   void gAudio.__anyunSleepAudio?.resume();
-  return ensureAudio();
+  return currentMedia();
 }
 
 /** 睡眠定时器：墙钟截止时间跨切歌/暂停不重置；Web 只记忆下一次计划；原生恢复运行快照及墙钟截止时间。 */
@@ -1090,7 +1177,7 @@ export function cancelSleep() {
 
 function stopForSleep() {
   ++sleepRun;
-  const a = ensureAudio();
+  const a = getAudio();
   a.pause(); // Pause BEFORE restoring gain, so expiry never emits a loud fragment.
   clearSleepTimer();
   gAudio.__anyunSleepAudio?.restore(true);

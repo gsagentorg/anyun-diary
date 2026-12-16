@@ -20,6 +20,9 @@ scripts/__pycache__/
 ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
 RUNBOOK.md
 
+# 由 `npm run brand:env` 从 PUBLIC_BRAND_NAME 生成。
+ios/brand.xcconfig
+
 # Legacy generated lyric bundle; current builds carry runtime queue metadata instead.
 static/native-lyrics.json
 

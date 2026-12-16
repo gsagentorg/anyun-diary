@@ -5,6 +5,8 @@ import { launchChrome, openPage } from './cdp-session.mjs';
 const dir = process.env.HOME + '/.openclaw/workspace/artifacts/anyun-brand-heatmap';
 await mkdir(dir, { recursive: true });
 const url = process.env.TEST_URL ?? 'http://127.0.0.1:5173';
+// 品牌名由 PUBLIC_BRAND_NAME 提供，测试跟随被测服务的配置，不硬编码。
+const BRAND = (process.env.PUBLIC_BRAND_NAME ?? '').trim();
 const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 const mmdd = today.slice(5).replace('-', '/');
 
@@ -51,7 +53,7 @@ try {
     assert.match(info.src, /^\/brand\/avatar\.png(\?.*)?$/, 'src: ' + info.src);
     assert.equal(info.crossorigin, false);
     assert.ok(info.naturalWidth > 0);
-    assert.equal(info.alt, '安允日记');
+    assert.equal(info.alt, BRAND);
     assert.equal(await page.evaluate("document.querySelectorAll('[data-brand-placeholder]').length"), 0);
   });
   await ck('正常页面无未捕获异常', async () => assert.deepEqual(exceptions, []));
@@ -118,7 +120,7 @@ try {
   await ck('断源后降级为占位（保留 alt 文本）', async () => {
     const placeholder = JSON.parse(await page.evaluate("JSON.stringify({ count: document.querySelectorAll('[data-brand-placeholder]').length, label: document.querySelector('[data-brand-placeholder]').getAttribute('aria-label'), imgs: document.querySelectorAll('[data-brand-image]').length })"));
     assert.equal(placeholder.count, 1);
-    assert.equal(placeholder.label, '安允日记');
+    assert.equal(placeholder.label, BRAND);
     assert.equal(placeholder.imgs, 0, '失败后不应继续渲染 <img>');
   });
 

@@ -2,7 +2,8 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'top.bcw2.anyundiary',
-  appName: '安允日记',
+  // 品牌名由部署方通过 PUBLIC_BRAND_NAME 提供；未配置为空字符串。
+  appName: process.env.PUBLIC_BRAND_NAME ?? '',
   // DEPLOY_TARGET=capacitor npm run build 产出的静态站点目录（根下有 index.html）
   webDir: 'cap',
   // Keep native Playback diagnostics; suppress Capacitor bridge payload dumps.

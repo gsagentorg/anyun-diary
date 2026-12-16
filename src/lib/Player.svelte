@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import SleepCurveEditor from './components/SleepCurveEditor.svelte';
   import { fly } from 'svelte/transition';
-  import { player, step, getAudio, sleep, startSleep, cancelSleep, seekSleepProgress, onTrackEnded, cyclePlayMode, reportPlaybackState, setRate, initRate, initDedup, initMode, initSession, setDedupByName, setShuffleSkipSameTitle, syncLyricMetadata, initSleep, setSleepPreset, setSleepCustom, resetSleepCustom, canStartCustomSleep, hasNextTrack } from './player.svelte.ts';
+  import { player, step, getAudio, sleep, startSleep, cancelSleep, seekSleepProgress, onTrackEnded, cyclePlayMode, reportPlaybackState, setRate, initRate, initDedup, initMode, initSession, setDedupByName, setShuffleSkipSameTitle, syncLyricMetadata, initSleep, setSleepPreset, setSleepCustom, resetSleepCustom, canStartCustomSleep, hasNextTrack, isVideoTrack } from './player.svelte.ts';
   import { fmtClockShort, dateCard } from './types';
   import { hasLyrics } from './lyrics';
   import { usesNativeAudio } from './native-audio';
@@ -80,6 +80,10 @@
 
   $effect(() => {
     const a = getAudio();
+    // 媒体元素可能因音视频切换而更换（getAudio 已读取 track/mediaEpoch）：重新对齐进度与时长。
+    progress = Number.isFinite(a.currentTime) ? a.currentTime : 0;
+    duration = Number.isFinite(a.duration) ? a.duration : 0;
+    playing = !a.paused;
     const onPlay = () => {
       if (a.paused) return; // An overdue sleep timer may have stopped this play event.
       player.loading = false;
@@ -422,6 +426,8 @@
 
   const total = $derived(player.playlist.length);
   const pos = $derived(player.pos >= 0 ? player.pos : (0));
+  // 视频轨没有睡眠定时（只保留进度/倍速/上下一首）
+  const videoTrack = $derived(isVideoTrack(player.track));
   // 随机模式按抽曲逻辑判「还有下一首」，顺序/单曲循环仍看队列位置
   const nextEnabled = $derived(hasNextTrack());
   const pct = $derived(duration > 0 ? Math.min(100, (progress / duration) * 100) : 0);
@@ -785,7 +791,7 @@
         {/if}
 
         <!-- 折叠级：睡眠定时器 -->
-        {#if foldCount < 5}
+        {#if foldCount < 5 && !videoTrack}
           <div class="relative">
             <button
               bind:this={sleepBtnEl}
@@ -863,7 +869,7 @@
                     </button>
                   </div>
                 {/if}
-                {#if foldCount >= 5}<div class="mt-1 border-t border-base-300 pt-1">{@render sleepPanel()}</div>{/if}
+                {#if foldCount >= 5 && !videoTrack}<div class="mt-1 border-t border-base-300 pt-1">{@render sleepPanel()}</div>{/if}
                 {#if foldCount >= 6 && player.playlist.length > 0}
                   <div class="mt-1 border-t border-base-300 pt-1">
                     <button

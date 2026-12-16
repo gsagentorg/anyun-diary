@@ -5,7 +5,7 @@
     src,
     alt,
     cls = '',
-    initial = '安',
+    initial = '',
   }: { src: string; alt: string; cls?: string; initial?: string } = $props();
 
   // 0 = 首次请求；失败重试一次；用尽后降级为占位，不再发请求（避免控制台报错风暴）。

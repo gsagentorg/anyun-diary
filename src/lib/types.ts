@@ -1,5 +1,5 @@
 export interface LyricLine { t: number; text: string }
-export interface Audio { id: string; file: string; opus: string; title: string; startAt: number; duration: number | null; lyrics: LyricLine[]; monthId: string }
+export interface Audio { id: string; file: string; opus: string; title: string; startAt: number; duration: number | null; lyrics: LyricLine[]; monthId: string; kind?: 'audio' | 'video' }
 /** Native legacy snapshots have no known calendar identity. */
 export type PlaybackAudio = Omit<Audio, 'startAt' | 'monthId'> & { startAt?: number; monthId?: string; legacyNative?: true };
 export interface Track { queueEntryId: string; nativeQueueId?: string; audio: PlaybackAudio }

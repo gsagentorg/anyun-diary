@@ -646,13 +646,13 @@ public class NativePlaybackPlugin: CAPPlugin, CAPBridgedPlugin {
         let state = snapshot(includeCatalog: false, progressOnly: true)
         if queue.indices.contains(pos) {
             let track = queue[pos]
-            let title = track["title"] as? String ?? "安允日记"
+            let title = track["title"] as? String ?? ""
             let lyric = NativeLyrics.currentLine(track["lyrics"] as? [[String: Any]] ?? [],
                 position: state["position"] as? Double ?? 0,
                 duration: (track["clipDuration"] as? NSNumber)?.doubleValue ?? 0)
             let metadata: [String: Any] = [MPMediaItemPropertyTitle: lyric ?? title,
-                MPMediaItemPropertyArtist: lyric == nil ? "安允日记" : title,
-                MPMediaItemPropertyAlbumTitle: track["album"] as? String ?? "安允日记",
+                MPMediaItemPropertyArtist: lyric == nil ? "" : title,
+                MPMediaItemPropertyAlbumTitle: track["album"] as? String ?? "",
                 MPNowPlayingInfoPropertyElapsedPlaybackTime: state["position"] ?? 0,
                 MPMediaItemPropertyPlaybackDuration: state["duration"] ?? 0,
                 MPNowPlayingInfoPropertyPlaybackRate: audio.rate]

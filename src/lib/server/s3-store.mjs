@@ -1,4 +1,10 @@
 import {S3Client,GetObjectCommand,HeadObjectCommand,PutObjectCommand,DeleteObjectCommand} from '@aws-sdk/client-s3';
+import {Upload} from '@aws-sdk/lib-storage';
+// Bodies at or above this go to a multipart upload: S3Proxy caps a single
+// request body (v4-max-non-chunked-request-size, 128 MiB default) and buffers
+// it whole in the JVM heap, so a large object must be sent in parts.
+const MULTIPART_THRESHOLD=64*1024*1024;
+const MULTIPART_PART_SIZE=16*1024*1024;
 // Never include configuration values or SDK errors in browser-visible responses/logs.
 export function s3Options(env){
  const pick=(name,legacy)=>env[name]!==undefined?env[name]:env[legacy];
@@ -28,7 +34,8 @@ export function createS3Store(options,validKey,client=new S3Client(options.clien
  }catch(e){if(signal?.aborted)signal.throwIfAborted();const status=e.$metadata?.httpStatusCode;if(status===404||e.name==='NoSuchKey')return new Response(null,{status:404});if([403,416].includes(status))return new Response(null,{status});throw Error('S3 read failed');}},
  // Returns the PutObject response fields so the publisher can verify the write
  // from metadata (ContentLength/ETag) instead of reading the object back.
- async write(key,bytes,type='application/json'){try{const value=await client.send(new PutObjectCommand({...object(key),Body:bytes,ContentType:type,CacheControl:objectCacheControl(key)}));return {ETag:value?.ETag,ContentLength:value?.ContentLength};}catch{throw Error('S3 write failed');}},
+ // Large bodies go through multipart so S3Proxy never buffers a whole request.
+ async write(key,bytes,type='application/json'){const params={...object(key),Body:bytes,ContentType:type,CacheControl:objectCacheControl(key)};try{if(bytes.length>=MULTIPART_THRESHOLD){const upload=new Upload({client,params,queueSize:4,partSize:MULTIPART_PART_SIZE,leavePartsOnError:false});await upload.done();return {};}const value=await client.send(new PutObjectCommand(params));return {ETag:value?.ETag,ContentLength:value?.ContentLength};}catch(e){throw new Error('S3 write failed: '+(e?.name??'Error')+': '+(e?.message??'unknown'),{cause:e});}},
  async head(key){try{const value=await client.send(new HeadObjectCommand(object(key)));return {size:Number(value.ContentLength),etag:value.ETag};}catch(e){const status=e.$metadata?.httpStatusCode;if(status===404||e.name==='NoSuchKey'||e.name==='NotFound')return null;throw Error('S3 head failed');}},
  async remove(key){try{await client.send(new DeleteObjectCommand(object(key)));}catch{throw Error('S3 remove failed');}}
  };

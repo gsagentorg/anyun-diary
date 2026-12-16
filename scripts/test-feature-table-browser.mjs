@@ -46,6 +46,7 @@ try {
  // Set before handler import: adapter-node initializes dynamic public env at import time.
  process.env.PUBLIC_BRAND_BASE = brandOrigin + '/brand/';
  process.env.PUBLIC_AUDIO_BASE = '';
+ process.env.PUBLIC_BRAND_NAME = 'Fixture Brand';
  const { handler } = await import('../build/handler.js');
  const origin = await listen(http.createServer((req, res) => {
   const u = new URL(req.url, 'http://fixture.invalid');
@@ -285,7 +286,7 @@ try {
  });
  await check('cross-origin-brand-without-acao-or-crossorigin', async () => {
   const { page, errors } = await setup();
-  const image = page.locator('[data-brand-image="安允日记"]');
+  const image = page.locator('[data-brand-image="Fixture Brand"]');
   await image.waitFor(); await image.evaluate(img => img.decode());
   const state = await image.evaluate(img => ({ width: img.naturalWidth, height: img.naturalHeight, src: img.currentSrc, crossorigin: img.hasAttribute('crossorigin') }));
   assert.equal(new URL(state.src).origin, brandOrigin); assert.notEqual(brandOrigin, origin);

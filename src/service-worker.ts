@@ -13,6 +13,9 @@
  * - 更新等待旧页面关闭后激活，不强刷页面，也不提前删除旧页面依赖的资源。
  */
 import { build, files, version } from '$service-worker';
+import * as publicEnv from '$env/static/public';
+
+const BRAND = ((publicEnv as unknown as Record<string, string | undefined>).PUBLIC_BRAND_NAME ?? '').trim();
 
 const SHELL_CACHE = `anyun-shell-${version}`;
 const NAV_CACHE = `anyun-nav-${version}`;
@@ -62,7 +65,7 @@ async function offlineFallback(request: Request): Promise<Response> {
   const home = await nav.match('/', { ignoreSearch: true });
   if (home) return home;
   return new Response(
-    '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>安允日记 · 离线</title><body style="font-family:system-ui,sans-serif;padding:2rem;text-align:center"><p>网络不可用，且本页尚无离线快照。</p><p>重新联网后打开一次本页面即可保存离线版本。</p>',
+    '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + BRAND + ' 离线</title><body style="font-family:system-ui,sans-serif;padding:2rem;text-align:center"><p>网络不可用，且本页尚无离线快照。</p><p>重新联网后打开一次本页面即可保存离线版本。</p>',
     { status: 503, headers: { 'content-type': 'text/html; charset=utf-8' } },
   );
 }

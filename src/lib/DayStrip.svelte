@@ -12,6 +12,7 @@
   import { fmtDay, fmtDur, hueOf, audioUrl } from './types';
   import { shDayStart } from './playlist-core';
   import { player, playAudio, adopt, makeTrack } from './player.svelte.ts';
+
   import { ListMusic } from 'lucide-svelte';
   import Chip from './components/Chip.svelte';
   import StateHint from './components/StateHint.svelte';
@@ -33,11 +34,11 @@
     const context=backend.generation+':'+backend.base;
     try {
       await playbackOperation.run((signal:AbortSignal)=>resolveBrowseAudios(songs,loadMonth,{signal,isCurrent:()=>context===backend.generation+':'+backend.base}),
-        (full:Audio[])=>{if(replace)adopt(full.map(makeTrack),0);else if(full[0])playAudio(full[0]);});
+        (full:Audio[])=>{if(replace){if(full.length)adopt(full.map(makeTrack),0);}else if(full[0])playAudio(full[0]);});
     } catch(error) { if((error as Error)?.name!=='AbortError')throw error; }
   }
   function replace(songs:Audio[]){return resolveAndPlay(songs,true);}
-  function play(audio:Audio){return resolveAndPlay([audio]);}
+    function play(audio:Audio){return resolveAndPlay([audio]);}
 </script>
 
 <div data-day-grid class="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">

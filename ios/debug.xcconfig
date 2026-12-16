@@ -1,1 +1,4 @@
 CAPACITOR_DEBUG = true
+// 品牌展示名由部署方通过 `npm run brand:env`（从 PUBLIC_BRAND_NAME 生成）写入
+// ios/brand.xcconfig；文件不存在时该变量为空，不保留任何默认品牌文案。
+#include? "brand.xcconfig"

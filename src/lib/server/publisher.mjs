@@ -2,9 +2,9 @@ import {createHash} from 'node:crypto';
 import {validateAudio,validateManifest,validateMonth,validatePointer} from '../catalog-schema.js';
 import {monthId,monthBounds,queryMonths,maxQueryMonths} from './months.mjs';
 export const digest=b=>createHash('sha256').update(b).digest('hex');
-// Audio keys are content-addressed, so the key alone proves the content; this
+// Media keys are content-addressed, so the key alone proves the content; this
 // only normalises (and syntactically validates) the reference, never reads it.
-export function audioKey(value){if(/^https?:/.test(value)){const match=new URL(value).pathname.match(/audio\/[a-f0-9]{64}\.opus$/);if(!match)throw Error('Invalid audio reference');return match[0];}if(!/^audio\/[a-f0-9]{64}\.opus$/.test(value))throw Error('Invalid audio reference');return value;}
+export function audioKey(value){const MEDIA=/^(?:audio\/[a-f0-9]{64}\.opus|video\/[a-f0-9]{64}\.(?:mp4|webm|mov|m4v))$/;if(/^https?:/.test(value)){const match=new URL(value).pathname.match(MEDIA);if(!match)throw Error('Invalid audio reference');return match[0];}if(!MEDIA.test(value))throw Error('Invalid audio reference');return value;}
 export async function loadPrevious(store){const r=await store.read('current.json');if(r.ok){const p=validatePointer(await r.json());const r2=await store.read(p.key);if(!r2.ok)throw Error('Previous release unavailable');const previous=validateManifest(await r2.json());if(previous.revision!==p.releaseId)throw Error('Release mismatch');return previous;}if(r.status===404){const legacy=await store.read('manifest.json');if(legacy.ok)return validateManifest(await legacy.json());if(legacy.status!==404)throw Error('Previous manifest unavailable');return null;}throw Error('Current unavailable');}
 export async function publishMonths(audios,store,{now=Date.now()/1000,maxMonths=0,previous}={}){
  maxMonths=maxQueryMonths(maxMonths);
@@ -34,7 +34,7 @@ export async function publishMonths(audios,store,{now=Date.now()/1000,maxMonths=
  const pointer=JSON.stringify({schemaVersion:2,releaseId:revision,key});const current=await store.read('current.json');if(!current.ok&&current.status!==404)throw Error('Current unavailable');if(!current.ok||JSON.stringify(await current.json())!==pointer)await commitPointer(store,pointer);return verified;
 }
 // Verifies the month blocks in `only` (all entries when omitted) and the shape of
-// every audio reference. Audio bodies are never fetched: the content-addressed
+// every media reference. Media bodies are never fetched: the content-addressed
 // key is the integrity proof, and a read per object would cost the whole quota.
 // With `audio`, each reference gets one HEAD instead (rollback only) so a
 // dangling reference cannot stay invisible until playback.

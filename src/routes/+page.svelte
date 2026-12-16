@@ -9,7 +9,10 @@ import * as publicEnv from '$env/static/public';
 import Chip from '$lib/components/Chip.svelte';
 import RefreshMenu from '$lib/components/RefreshMenu.svelte';
 import BrandImage from '$lib/components/BrandImage.svelte';
+import VideoSurface from '$lib/components/VideoSurface.svelte';
 import { brandSrc } from '$lib/brand-runtime';
+import { brandName, brandInitial } from '$lib/brand-name';
+import { brandTagline, liveCopy } from '$lib/brand-copy';
 import ContinuousBrowse from '$lib/ContinuousBrowse.svelte';
 import BrowseSkeleton from '$lib/components/BrowseSkeleton.svelte';
 import {ListMusic,Sun,Moon,Monitor,Search,HardDrive} from 'lucide-svelte';
@@ -69,6 +72,7 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
     avatar: string | null;
     checkedAt: string;
   };
+  const copy = liveCopy();
   const rawRoomId = (publicEnv as unknown as Record<string, string | undefined>)['PUBLIC_LIVE_ROOM_ID'];
   const LIVE_ROOM_ID = rawRoomId && /^\d+$/.test(rawRoomId) ? Number(rawRoomId) : 0;
   const LIVE_URL = LIVE_ROOM_ID > 0 ? `https://live.bilibili.com/${LIVE_ROOM_ID}` : '';
@@ -97,7 +101,7 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
   });
 
 
-</script><svelte:head><title>安允日记</title><link rel="icon" href={liveInfo?.avatar || brandSrc('avatar.png')} /></svelte:head>
+</script><svelte:head><title>{brandName()}</title><link rel="icon" href={liveInfo?.avatar || brandSrc('avatar.png')} /></svelte:head>
 <div class="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8 {player.track ? 'pb-32' : ''}">
   <header
     class="sticky top-0 z-30 -mx-4 mb-4 border-b border-base-300 bg-base-100/85 px-4 backdrop-blur sm:-mx-6 sm:mb-6 sm:px-6 lg:-mx-8 lg:px-8"
@@ -106,14 +110,15 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
       <div class="flex items-center gap-2">
         <BrandImage
           src={liveInfo?.avatar || brandSrc('avatar.png')}
-          alt="安允日记"
+          alt={brandName()}
+          initial={brandInitial()}
           cls="h-8 w-8 shrink-0 rounded-full border border-base-300 object-cover"
         />
         <div class="min-w-0">
-          <h1 class="text-lg font-bold tracking-tight leading-none">安允日记</h1>
-          <p class="mt-1 hidden text-xs opacity-60 lg:block">
-            直播歌单时间线 · 数据由文件名 + 切片元数据自动生成
-          </p>
+          <h1 class="text-lg font-bold tracking-tight leading-none">{brandName()}</h1>
+          {#if brandTagline()}
+            <p class="mt-1 hidden text-xs opacity-60 lg:block">{brandTagline()}</p>
+          {/if}
         </div>
       </div>
 
@@ -176,33 +181,34 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
   {#if backend.offline}<p role="status" class="mb-3 rounded-lg border border-base-300 p-3 text-xs">当前显示已保存的离线目录；仅已完整缓存的音频可离线播放。{#if backend.offlineSavedAt}保存时间：{new Date(backend.offlineSavedAt).toLocaleString('zh-CN')}{/if}</p>{/if}
   {#if backend.offlineNotice}<p role="status" class="mb-3 text-xs opacity-70">{backend.offlineNotice}</p>{/if}
 
-  <div class="mb-4 flex flex-col gap-4 sm:mb-6 lg:flex-row lg:items-start">
+  <div class="mb-4 flex flex-col gap-4 sm:mb-6">
+  <div class="flex flex-col gap-4 lg:flex-row lg:items-start">
   {#if LIVE_URL}
-  <section class="lg:w-[38%]" aria-label="直播间">
-    {#if liveInfo && liveInfo.live === true}
+  <section class="lg:w-[38%]" aria-label={copy.sectionLabel}>
+  {#if liveInfo && liveInfo.live === true}
       <div class="flex items-center gap-2 rounded-lg border border-base-300 px-3 py-2">
         <span class="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500"></span>
-        <Chip variant="warning">直播中</Chip>
-        <span class="min-w-0 truncate text-sm font-medium">{liveInfo.title ?? '安允日记'}</span>
+        <Chip variant="warning">{copy.liveLabel}</Chip>
+          <span class="min-w-0 truncate text-sm font-medium">{liveInfo.title ?? brandName()}</span>
         <a
           href={LIVE_URL}
           target="_blank"
           rel="noopener noreferrer"
           class="ml-auto shrink-0 rounded-full border border-accent px-3 py-1 text-2xs text-accent transition hover:bg-base-200"
         >
-          去直播间
+          {copy.linkLabel}
         </a>
       </div>
     {:else if liveInfo && liveInfo.live === false}
       <div class="flex items-center gap-3 rounded-lg border border-base-300 px-3 py-2">
         <BrandImage
           src={liveInfo?.cover || brandSrc('cover.jpg')}
-          alt="直播间封面"
+          alt={copy.coverAlt}
           cls="h-9 w-16 shrink-0 rounded-md object-cover"
         />
-        <span class="shrink-0 text-sm">未开播</span>
+        <span class="shrink-0 text-sm">{copy.offlineLabel}</span>
         {#if liveInfo.title}
-          <span class="min-w-0 truncate text-2xs opacity-60">最近：{liveInfo.title}</span>
+          <span class="min-w-0 truncate text-2xs opacity-60">{copy.recentPrefix}{liveInfo.title}</span>
         {/if}
         <a
           href={LIVE_URL}
@@ -210,7 +216,7 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
           rel="noopener noreferrer"
           class="ml-auto shrink-0 rounded-full border border-accent px-3 py-1 text-2xs text-accent transition hover:bg-base-200"
         >
-          去直播间
+          {copy.linkLabel}
         </a>
       </div>
     {:else}
@@ -218,28 +224,30 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
       <div class="flex items-center gap-3 rounded-lg border border-base-300 px-3 py-2">
         <BrandImage
           src={liveInfo?.cover || brandSrc('cover.jpg')}
-          alt="直播间封面"
+          alt={copy.coverAlt}
           cls="h-9 w-16 shrink-0 rounded-md object-cover"
         />
-        <span class="shrink-0 text-sm">未开播</span>
+        <span class="shrink-0 text-sm">{copy.offlineLabel}</span>
         <a
           href={LIVE_URL}
           target="_blank"
           rel="noopener noreferrer"
           class="ml-auto shrink-0 rounded-full border border-accent px-3 py-1 text-2xs text-accent transition hover:bg-base-200"
         >
-          去直播间
+          {copy.linkLabel}
         </a>
       </div>
     {/if}
-  </section>
-  {/if}
+    </section>
+    {/if}
 
 
 <div class="lg:flex-1">
 {#if playlistOpen}<div class="max-h-[60vh] overflow-y-auto rounded-lg border border-base-300 bg-base-100">{#await import('$lib/Playlist.svelte') then module}<module.default bind:open={playlistOpen} bind:from={rangeFrom} bind:to={rangeTo}/>{/await}</div>
 {:else}<button class="flex w-full items-center justify-between rounded-lg border border-base-300 bg-base-100 px-4 py-2 text-sm" onclick={()=>playlistOpen=true}><span class="flex items-center gap-1.5"><ListMusic class="h-4 w-4"/> 播放列表</span><span class="text-xs opacity-60">展开</span></button>{/if}
 </div></div>
+    <VideoSurface />
+  </div>
 {#if player.error&&!player.track}<p role="alert" class="text-xs text-warning">{player.error}</p>{/if}
 {#if backend.error}<p role="alert">{backend.error} <button onclick={()=>recoverCatalog({force:true})}>重试目录</button></p>{:else if !backend.manifest}<BrowseSkeleton/>{/if}
 {#if backend.manifest}

@@ -18,7 +18,9 @@ def derive(audio_dir, lrc_dir):
     audios, sources, seen = [], {}, set()
     root, lyrics_root = Path(audio_dir).resolve(strict=True), Path(lrc_dir).resolve(strict=True)
     for path in sorted(root.iterdir()):
-        if path.suffix.lower() not in ('.m4a', '.ogg', '.opus'): continue
+        ext = path.suffix.lower()
+        if ext not in ('.m4a', '.ogg', '.opus') and ext not in ('.mp4', '.webm', '.mov', '.mkv'): continue
+        is_video = ext in ('.mp4', '.webm', '.mov', '.mkv')
         if path.resolve().parent != root: raise ValueError('audio symlink escapes tagged directory')
         match = SEG_NAME_RE.fullmatch(path.stem + '.ogg')
         if not match: raise ValueError('invalid segment filename')
@@ -30,11 +32,14 @@ def derive(audio_dir, lrc_dir):
         if not title: raise ValueError('audio title tag missing')
         lrc = lyrics_root / (path.stem + '.lrc')
         if lrc.resolve(strict=True).parent != lyrics_root: raise ValueError('LRC escapes tagged directory')
-        lyrics = parse_lrc(lrc)
-        if lyrics[0]['t'] > end - start + .05: raise ValueError('lyrics start beyond audio end')
+        # 空/仅元数据 LRC → 空歌词数组（视频等内容型切片可无歌词）；非空但不可解析仍抛错。
+        lyrics = parse_lrc(lrc) if lrc.read_text(encoding='utf-8-sig').strip() else []
+        if lyrics and lyrics[0]['t'] > end - start + .05: raise ValueError('lyrics start beyond audio end')
         absolute = catalog_epoch_ms_of(match.group(1)) + start
         ident = hashlib.sha256(path.stem.encode('utf-8')).hexdigest()
-        audios.append(dict(id=ident,file=path.name,opus=path.stem+'.opus',title=apply_song_fmt(title,artist),startAt=absolute,duration=round(end-start,3),lyrics=lyrics,monthId=month_id(absolute)))
+        row = dict(id=ident,file=path.name,opus=path.stem+ext if is_video else path.stem+'.opus',title=apply_song_fmt(title,artist),startAt=absolute,duration=round(end-start,3),lyrics=lyrics,monthId=month_id(absolute))
+        if is_video: row['kind'] = 'video'
+        audios.append(row)
         sources[ident] = str(path)
     return dict(audios=audios, sources=sources)
 

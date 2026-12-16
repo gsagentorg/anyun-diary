@@ -617,10 +617,10 @@ function parseJSON(bytes,label){
 }
 
 function audioLogical(opus){
-  if(typeof opus==='string'&&/^audio\/[a-f0-9]{64}\.opus$/.test(opus))return opus;
+  if(typeof opus==='string'&&/^(?:audio\/[a-f0-9]{64}\.opus|video\/[a-f0-9]{64}\.(?:mp4|webm|mov|m4v))$/.test(opus))return opus;
   if(typeof opus==='string'&&/^https?:/.test(opus)){
     try{
-      const match=new URL(opus).pathname.match(/audio\/[a-f0-9]{64}\.opus$/);
+      const match=new URL(opus).pathname.match(/(?:audio\/[a-f0-9]{64}\.opus|video\/[a-f0-9]{64}\.(?:mp4|webm|mov|m4v))$/);
       if(match)return match[0];
     }catch{/* fall through to the explicit error */}
   }

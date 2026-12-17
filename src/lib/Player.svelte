@@ -16,6 +16,8 @@
   let rateOpen = $state(false);
   let menuOpen = $state(false);
   let menuPanelEl = $state<HTMLDivElement>();
+  let rateWrapEl = $state<HTMLDivElement>();
+  let sleepWrapEl = $state<HTMLDivElement>();
 
   // 功能钮空间自适应折叠：0=全平铺，1=折倍速，2=再折播放模式，3=再折同名去重，4=再折避开同名，5=再折睡眠，6=再折队列（+全部进 ⋮）
   let foldCount = $state(0);
@@ -315,14 +317,14 @@
     if (Number.isFinite(v)) setRate(v);
   }
 
-  // ⋮ 菜单点击外部关闭：不在菜单面板、也不在 ⋮ 按钮内 → 收起（浏览器守卫）
+  // 菜单与弹出面板点击外部关闭：不在各自容器内 → 收起（浏览器守卫）
   function onOutsidePointerDown(e: PointerEvent) {
-    if (typeof document === 'undefined' || !menuOpen) return;
+    if (typeof document === 'undefined') return;
     const target = e.target as Node | null;
     if (!target) return;
-    if (menuPanelEl?.contains(target)) return;
-    if (dotsBtn?.contains(target)) return;
-    menuOpen = false;
+    if (menuOpen && !menuPanelEl?.contains(target) && !dotsBtn?.contains(target)) menuOpen = false;
+    if (rateOpen && !rateWrapEl?.contains(target)) rateOpen = false;
+    if (sleepOpen && !sleepWrapEl?.contains(target)) sleepOpen = false;
   }
 
   // 缓存折叠级按钮实测宽（仅可见时更新，进菜单后保留上次缓存）
@@ -341,7 +343,7 @@
     return resident + dots + wSum + gap * Math.max(0, items - 1);
   }
 
-  // 从「全不折」贪心翻折：放不下就依次折倍速 → 随机 → 睡眠 → 播放队列
+  // 从「全不折」贪心翻折：放不下就依次折倍速 → 播放模式 → 同名去重 → 避开同名 → 睡眠 → 播放队列
   function recalc() {
     if (typeof window === 'undefined') return;
     const bar = barEl;
@@ -438,6 +440,7 @@
     onclick={() => cyclePlayMode()}
     aria-label={`播放模式：${modeLabel}`}
     title={`${modeLabel} · ${modeHint}（点击切换）`}
+    data-player-entry="mode"
   >
     {#if player.mode === 'random'}
       <Shuffle class="h-4 w-4" />
@@ -614,23 +617,6 @@
   </button>
 {/snippet}
 
-{#snippet rateRow()}
-  <div class="flex items-center gap-2 px-1 py-1">
-    <span class="shrink-0 text-xs">倍速</span>
-    <input
-      type="range"
-      min="0.01"
-      max="8"
-      step="0.01"
-      bind:value={rateInput}
-      oninput={applyRateInput}
-      class="min-w-0 flex-1 accent-accent"
-      aria-label="播放倍速滑杆"
-    />
-    <span class="shrink-0 text-xs tabular-nums">{player.playbackRate.toFixed(2)}x</span>
-  </div>
-{/snippet}
-
 {#if player.track}
   {@const t = player.track}
   <div class="fixed inset-x-0 bottom-0 z-40 border-t border-base-300 bg-base-100/95 backdrop-blur">
@@ -729,7 +715,7 @@
 
         <!-- 折叠级：倍速（最先折） -->
         {#if foldCount < 1}
-          <div class="relative">
+          <div class="relative" bind:this={rateWrapEl}>
             <button
               bind:this={rateBtnEl}
               class="relative rounded-md p-1.5 transition hover:bg-base-200 sm:p-2 {player.playbackRate !== 1 ? 'text-accent' : ''}"
@@ -737,12 +723,13 @@
               aria-label="播放倍速"
               aria-expanded={rateOpen}
               title="播放倍速"
+              data-player-entry="rate"
             >
               <Gauge class="h-4 w-4" />
               <span class="absolute -top-1 -right-1 rounded px-0.5 text-2xs leading-tight tabular-nums {player.playbackRate !== 1 ? 'bg-accent text-accent-content' : 'bg-base-200'}">{rateLabel()}</span>
             </button>
             {#if rateOpen}
-              <div class="absolute bottom-full right-0 mb-2 w-56 rounded-lg border border-base-300 bg-base-100 p-2 shadow-lg">
+              <div class="absolute bottom-full right-0 mb-2 w-56 rounded-lg border border-base-300 bg-base-100 p-2 shadow-lg" data-player-panel="rate">
                 {@render ratePanel()}
               </div>
             {/if}
@@ -765,6 +752,7 @@
             aria-label="同名不同词算重复"
             aria-pressed={player.dedupByName}
             title="同名不同词算重复"
+            data-player-entry="dedup"
           >
             <Repeat class="h-4 w-4" />
           </button>
@@ -779,6 +767,7 @@
             aria-label="随机避开同名"
             aria-pressed={player.shuffleSkipSameTitle}
             title="随机避开同名"
+            data-player-entry="skip"
           >
             <Filter class="h-4 w-4" />
           </button>
@@ -786,7 +775,7 @@
 
         <!-- 折叠级：睡眠定时器 -->
         {#if foldCount < 5}
-          <div class="relative">
+          <div class="relative" bind:this={sleepWrapEl}>
             <button
               bind:this={sleepBtnEl}
               class="relative rounded-md p-1.5 transition hover:bg-base-200 sm:p-2 {(sleep.until != null || sleep.afterTrack) ? 'text-accent' : ''}"
@@ -794,6 +783,7 @@
               aria-label="睡眠定时器"
               aria-expanded={sleepOpen}
               title="睡眠定时器"
+              data-player-entry="sleep"
             >
               <MoonStar class="h-4 w-4" />
               {#if sleepLabel()}
@@ -801,7 +791,7 @@
               {/if}
             </button>
             {#if sleepOpen}
-              <div class="absolute bottom-full right-0 mb-2 max-h-[70dvh] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-base-300 bg-base-100 p-2 shadow-lg">
+              <div class="absolute bottom-full right-0 mb-2 max-h-[70dvh] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-base-300 bg-base-100 p-2 shadow-lg" data-player-panel="sleep">
                 {@render sleepPanel()}
               </div>
             {/if}
@@ -817,6 +807,7 @@
             aria-label="播放队列"
             aria-pressed={player.queueOpen}
             title="播放队列"
+            data-player-entry="queue"
           >
             <ListMusic class="h-4 w-4" />
           </button>
@@ -841,13 +832,31 @@
                 transition:fly={{ y: -8, duration: 160 }}
                 class="absolute bottom-full right-0 mb-2 max-h-[70dvh] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-base-300 bg-base-100 p-2 shadow-lg"
               >
-                {#if foldCount >= 1}{@render rateRow()}{/if}
+                {#if foldCount >= 1}
+                  <div class="mt-1 border-t border-base-300 pt-1" bind:this={rateWrapEl}>
+                    <button
+                      class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {player.playbackRate !== 1 ? 'text-accent' : ''}"
+                      onclick={() => (rateOpen = !rateOpen)}
+                      aria-label="播放倍速"
+                      aria-expanded={rateOpen}
+                      title="播放倍速"
+                      data-player-entry="rate"
+                    >
+                      <Gauge class="h-4 w-4" />
+                      <span>播放倍速</span>
+                      <span class="ml-auto text-2xs tabular-nums">{rateLabel()}</span>
+                    </button>
+                    {#if rateOpen}
+                      <div class="mt-1 px-1 pt-1" data-player-panel="rate">{@render ratePanel()}</div>
+                    {/if}
+                  </div>
+                {/if}
                 {#if foldCount >= 2}<div class="mt-1 border-t border-base-300 pt-1">{@render modeControl('row')}</div>{/if}
                 {#if foldCount >= 3}
                   <div class="mt-1 border-t border-base-300 pt-1">
                     <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {player.dedupByName ? 'text-accent' : ''}"
                       onclick={() => setDedupByName(!player.dedupByName)}
-                      aria-pressed={player.dedupByName} title="同名不同词算重复">
+                      aria-label="同名不同词算重复" aria-pressed={player.dedupByName} title="同名不同词算重复" data-player-entry="dedup">
                       <Repeat class="h-4 w-4" />
                       <span>同名不同词算重复{player.dedupByName ? '：开' : '：关'}</span>
                     </button>
@@ -857,20 +866,42 @@
                   <div class="mt-1 border-t border-base-300 pt-1">
                     <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {player.shuffleSkipSameTitle ? 'text-accent' : ''}"
                       onclick={() => setShuffleSkipSameTitle(!player.shuffleSkipSameTitle)}
-                      aria-pressed={player.shuffleSkipSameTitle} title="随机避开同名">
+                      aria-label="随机避开同名" aria-pressed={player.shuffleSkipSameTitle} title="随机避开同名" data-player-entry="skip">
                       <Filter class="h-4 w-4" />
                       <span>随机避开同名{player.shuffleSkipSameTitle ? '：开' : '：关'}</span>
                     </button>
                   </div>
                 {/if}
-                {#if foldCount >= 5}<div class="mt-1 border-t border-base-300 pt-1">{@render sleepPanel()}</div>{/if}
+                {#if foldCount >= 5}
+                  <div class="mt-1 border-t border-base-300 pt-1" bind:this={sleepWrapEl}>
+                    <button
+                      class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {(sleep.until != null || sleep.afterTrack) ? 'text-accent' : ''}"
+                      onclick={() => (sleepOpen = !sleepOpen)}
+                      aria-label="睡眠定时器"
+                      aria-expanded={sleepOpen}
+                      title="睡眠定时器"
+                      data-player-entry="sleep"
+                    >
+                      <MoonStar class="h-4 w-4" />
+                      <span>睡眠定时器</span>
+                      {#if sleepLabel()}
+                        <span class="ml-auto rounded bg-accent px-1 text-2xs leading-tight text-accent-content tabular-nums">{sleepLabel()}</span>
+                      {/if}
+                    </button>
+                    {#if sleepOpen}
+                      <div class="mt-1 px-1 pt-1" data-player-panel="sleep">{@render sleepPanel()}</div>
+                    {/if}
+                  </div>
+                {/if}
                 {#if foldCount >= 6 && player.playlist.length > 0}
                   <div class="mt-1 border-t border-base-300 pt-1">
                     <button
                       class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {player.queueOpen ? 'text-accent' : ''}"
                       onclick={() => { player.queueOpen = true; menuOpen = false; }}
                       aria-label="播放队列"
+                      aria-pressed={player.queueOpen}
                       title="播放队列"
+                      data-player-entry="queue"
                     >
                       <ListMusic class="h-4 w-4" />
                       <span>播放队列</span>

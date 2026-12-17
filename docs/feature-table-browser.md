@@ -35,6 +35,7 @@ node scripts/test-feature-table-browser.mjs
 | 跨源品牌 | 第二 loopback 源 PNG decode 成功/naturalWidth>0；源不同；无 ACAO；img 无 crossorigin |
 | 热力日期域 | fixture 最后录音在五天前；最新日期列等于上海今天且今天 24 个无数据格 disabled。现有 UI 日期倒序，检查 chronological upper bound，非错误地把最右列当今天 |
 | 逐曲视觉标识 | 离线队列两行分别 data-offline-availability=cached/missing；cached 不误报缺失，missing 显示“未完整缓存 · 联网后可重试”并应用 offline-missing 样式。此为并发实现的严格挂接点，不跳过 |
+| 宽窄控件一致性 | 1280×800 宽屏底栏与 390×844 窄屏「更多功能」菜单暴露同一组条目/顺序/aria 名称/aria-pressed/aria-expanded；三态播放模式循环一致且无独立随机/循环开关；倍速与睡眠面板控件完全一致；队列对话框一致 |
 
 ## 本轮实测（2026-11-21）
 

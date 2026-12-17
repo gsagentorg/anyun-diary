@@ -128,6 +128,29 @@ try {
   await at('1/2');
   assert.deepEqual(errors, []); return { sequentialTailDisabled: true, shuffleTailEnabled: true, shuffledNaturalEndAdvances: true };
  });
+ await check('prev-enabled-at-shuffled-head', async () => {
+  const { page, errors } = await setup(); await begin(page);
+  const prev = page.getByRole('button', { name: '上一首', exact: true });
+  const next = page.getByRole('button', { name: '下一首', exact: true });
+  const at = (label) => page.waitForFunction(l => {
+   const a = window.__anyunAudio;
+   const counter = document.querySelector('[aria-label="下一首"]')?.previousElementSibling;
+   return counter?.textContent.trim() === l && !a.paused && a.currentTime > 0.2;
+  }, label);
+  // 顺序队头：上一首保持禁用
+  assert.equal(await prev.isDisabled(), true, 'sequential head keeps prev disabled');
+  await next.click(); await at('2/2');
+  // 切到随机清空历史：在队尾但无历史可回退，上一首必须禁用（不能按队列位置误启用）
+  await (await control(page, '播放模式：顺序播放')).click();
+  await page.getByRole('button', { name: '播放模式：随机播放', exact: true }).waitFor();
+  assert.equal(await prev.isDisabled(), true, 'shuffle empty history disables prev at nonzero queue position');
+  // 随机下一首抽回队头并记下历史：队头上一首可用且点击能真的回到上一首
+  await next.click(); await at('1/2');
+  assert.equal(await prev.isDisabled(), false, 'shuffle head with history must enable prev');
+  await prev.click(); await at('2/2');
+  assert.equal(await prev.isDisabled(), true, 'empty shuffle history after returning keeps prev disabled');
+  assert.deepEqual(errors, []); return { sequentialHeadDisabled: true, shuffleEmptyHistoryDisabled: true, shuffledHeadEnabled: true, shuffledHeadReturnsPrev: true };
+ });
  await check('clear-direct-footer-button-no-menu-and-never-restores', async () => {
   const { page, errors } = await setup(); await begin(page);
   const clear = page.getByRole('button', { name: '清空播放列表（停止播放）', exact: true });

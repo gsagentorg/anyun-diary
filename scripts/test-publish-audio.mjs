@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {publish,prepareAudio,resolveCacheDir,resolveConcurrency} from './publish-data.mjs';
+import {publish,prepareAudio,publishedAudioByFile,resolveCacheDir,resolveConcurrency} from './publish-data.mjs';
 import {localStore} from '../src/lib/server/storage.mjs';
 import {monthBounds} from '../src/lib/server/months.mjs';
 
@@ -279,4 +279,20 @@ test('publish confirms each upload from PUT metadata or one HEAD when reported',
   const muteManifest=await publish(audios,media,mute,{now});
   assert.equal(typeof muteManifest.revision,'string','publish completes without any verification surface');
   assert(audioKeys().length===2);
+});
+
+
+test('filename reuse: published files keep their objects when encoder bytes change',async()=>{
+  const root=await workspace('reuse');const store=localStore(root);
+  const {audios,media,now}=await preparedPublication('reuse');
+  const first=await publish(audios,media,store,{now});
+  const firstBlock=JSON.parse(await (await store.read(first.months[0].key)).text());
+  const firstKeys=new Map(firstBlock.audios.map(a=>[a.file,a.opus]));
+  // Same filenames with new source ids: no prepared media, nothing may be read or uploaded.
+  const rerun=audios.map(a=>({...a,id:a.id+'-resung'}));
+  const reuse=await publishedAudioByFile(store,first);
+  const manifest=await publish(rerun,new Map(),store,{now,previous:first,reuse});
+  const block=JSON.parse(await (await store.read(manifest.months[0].key)).text());
+  for(const a of block.audios)assert.equal(a.opus,firstKeys.get(a.file),'published object is kept by filename');
+  assert.notEqual(manifest.revision,first.revision,'a source change still yields a new release');
 });

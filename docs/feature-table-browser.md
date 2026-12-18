@@ -36,6 +36,7 @@ node scripts/test-feature-table-browser.mjs
 | 热力日期域 | fixture 最后录音在五天前；最新日期列等于上海今天且今天 24 个无数据格 disabled。现有 UI 日期倒序，检查 chronological upper bound，非错误地把最右列当今天 |
 | 逐曲视觉标识 | 离线队列两行分别 data-offline-availability=cached/missing；cached 不误报缺失，missing 显示“未完整缓存 · 联网后可重试”并应用 offline-missing 样式。此为并发实现的严格挂接点，不跳过 |
 | 宽窄控件一致性 | 1280×800 宽屏底栏与 390×844 窄屏「更多功能」菜单暴露同一组条目/顺序/aria 名称/aria-pressed/aria-expanded；三态播放模式循环一致且无独立随机/循环开关；倍速与睡眠面板控件完全一致；队列对话框一致 |
+| 折叠优先级与渐进折叠 | 520→270 每 2px 扫描：底栏始终保留优先级最高的前缀（播放模式→倍速→睡眠→队列→去重→避开同名），空间变窄后逐级收进「更多功能」直到全部折叠；中间档位不得跳档（首折因 ⋮ 占位可一次收两枚） |
 
 ## 本轮实测（2026-11-21）
 

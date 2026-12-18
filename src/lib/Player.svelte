@@ -19,11 +19,16 @@
   let rateWrapEl = $state<HTMLDivElement>();
   let sleepWrapEl = $state<HTMLDivElement>();
 
-  // 功能钮空间自适应折叠：0=全平铺，1=折倍速，2=再折播放模式，3=再折同名去重，4=再折避开同名，5=再折睡眠，6=再折队列（+全部进 ⋮）
+  // 功能钮按常用程度从高到低排列：空间变窄时从尾部逐个收进 ⋮ 菜单。
+  // 播放模式 > 播放倍速 > 睡眠定时器 > 播放队列 > 同名去重 > 随机避开同名
+  const CONTROL_PRIORITY = ['mode', 'rate', 'sleep', 'queue', 'dedup', 'skip'] as const;
+  type FoldKey = (typeof CONTROL_PRIORITY)[number];
+  // foldCount = 已收进菜单的尾部条目数（0=全平铺，6=全部进 ⋮）
   let foldCount = $state(0);
   let widths = $state<{ rate?: number; mode?: number; dedup?: number; skip?: number; sleep?: number; queue?: number }>({});
-  const FOLD_ORDER = ['rate', 'mode', 'dedup', 'skip', 'sleep', 'queue'] as const;
-  type FoldKey = (typeof FOLD_ORDER)[number];
+  function isFolded(key: FoldKey): boolean {
+    return foldCount >= CONTROL_PRIORITY.length - CONTROL_PRIORITY.indexOf(key);
+  }
   // 左区标题块 / 中区进度条 min-width：<640 收窄（与模板 min-w-[90px] sm:min-w-[110px] 等同步）
   let barEl = $state<HTMLDivElement>();
   let rowEl = $state<HTMLDivElement>();
@@ -335,15 +340,15 @@
   }
 
   function needFor(fold: number, resident: number, gap: number): number {
-    const vis = FOLD_ORDER.slice(fold) as readonly FoldKey[];
-    // foldCount>0 就渲染 ⋮（fold=4 时它是折进菜单的唯一入口），宽度计入
+    const vis = CONTROL_PRIORITY.slice(0, CONTROL_PRIORITY.length - fold);
+    // foldCount>0 就渲染 ⋮（全部折叠时它是进入菜单的唯一入口），宽度计入
     const dots = fold > 0 ? dotsW : 0;
     const wSum = vis.reduce((s, k) => s + (widths[k] ?? 0), 0);
     const items = 1 + vis.length + (dots > 0 ? 1 : 0);
     return resident + dots + wSum + gap * Math.max(0, items - 1);
   }
 
-  // 从「全不折」贪心翻折：放不下就依次折倍速 → 播放模式 → 同名去重 → 避开同名 → 睡眠 → 播放队列
+  // 从「全不折」贪心逐个翻折：放不下时每次多收一枚最不常用的尾部功能钮
   function recalc() {
     if (typeof window === 'undefined') return;
     const bar = barEl;
@@ -365,20 +370,18 @@
     if (!avail || !residentW) return;
     const gap = parseFloat(getComputedStyle(row).columnGap || '0') || 0;
     let fold = 0;
-    while (fold < FOLD_ORDER.length && needFor(fold, residentW, gap) > avail) fold++;
-    // 窄屏保底：移动端首帧测量可能失真（实测 iOS 卡在 1 档），按视口宽度强制至少折到该档
-    const minFold = barW < 400 ? FOLD_ORDER.length : barW < 480 ? 5 : barW < 640 ? 3 : 0;
-    if (fold < minFold) fold = minFold;
+    while (fold < CONTROL_PRIORITY.length && needFor(fold, residentW, gap) > avail) fold++;
     if (fold !== foldCount) foldCount = fold;
     if (foldCount === 0 && menuOpen) menuOpen = false;
   }
 
-  // 根容器尺寸变化 → 重算折叠（浏览器守卫；首个回调一帧内校正）
+  // 根容器尺寸变化 → 重算折叠（浏览器守卫；首帧与字体就绪后再各校正一次）
   $effect(() => {
     if (!barEl || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => recalc());
     ro.observe(barEl);
-    return () => ro.disconnect();
+    const frame = requestAnimationFrame(() => recalc());
+    return () => { cancelAnimationFrame(frame); ro.disconnect(); };
   });
 
   // 常驻宽随状态变化（队列显隐 / 计数 / 徽标文字）或折叠档位切换后再核一次
@@ -713,8 +716,15 @@
           </button>
         </div>
 
-        <!-- 折叠级：倍速（最先折） -->
-        {#if foldCount < 1}
+        <!-- 折叠级（最常用，最后才折）：播放模式：随机 → 单曲循环 → 顺序 -->
+        {#if !isFolded('mode')}
+          <span class="inline-flex" bind:this={modeEl}>
+            {@render modeControl('icon')}
+          </span>
+        {/if}
+
+        <!-- 折叠级：倍速 -->
+        {#if !isFolded('rate')}
           <div class="relative" bind:this={rateWrapEl}>
             <button
               bind:this={rateBtnEl}
@@ -736,45 +746,8 @@
           </div>
         {/if}
 
-        <!-- 折叠级：播放模式（次折）：随机 → 单曲循环 → 顺序 -->
-        {#if foldCount < 2}
-          <span class="inline-flex" bind:this={modeEl}>
-            {@render modeControl('icon')}
-          </span>
-        {/if}
-
-        <!-- 折叠级：同名不同词算重复（随机去重开关） -->
-        {#if foldCount < 3}
-          <button
-            bind:this={dedupBtnEl}
-            class="rounded-md p-1.5 transition hover:bg-base-200 sm:p-2 {player.dedupByName ? 'text-accent' : ''}"
-            onclick={() => setDedupByName(!player.dedupByName)}
-            aria-label="同名不同词算重复"
-            aria-pressed={player.dedupByName}
-            title="同名不同词算重复"
-            data-player-entry="dedup"
-          >
-            <Repeat class="h-4 w-4" />
-          </button>
-        {/if}
-
-        <!-- 折叠级：随机避开同名（随机池是否回避已播同名歌） -->
-        {#if foldCount < 4}
-          <button
-            bind:this={skipBtnEl}
-            class="rounded-md p-1.5 transition hover:bg-base-200 sm:p-2 {player.shuffleSkipSameTitle ? 'text-accent' : ''}"
-            onclick={() => setShuffleSkipSameTitle(!player.shuffleSkipSameTitle)}
-            aria-label="随机避开同名"
-            aria-pressed={player.shuffleSkipSameTitle}
-            title="随机避开同名"
-            data-player-entry="skip"
-          >
-            <Filter class="h-4 w-4" />
-          </button>
-        {/if}
-
         <!-- 折叠级：睡眠定时器 -->
-        {#if foldCount < 5}
+        {#if !isFolded('sleep')}
           <div class="relative" bind:this={sleepWrapEl}>
             <button
               bind:this={sleepBtnEl}
@@ -798,8 +771,8 @@
           </div>
         {/if}
 
-        <!-- 折叠级：播放队列（最后折；折进 ⋮ 菜单时由菜单项打开队列） -->
-        {#if foldCount < 6 && player.playlist.length > 0}
+        <!-- 折叠级：播放队列（折进 ⋮ 菜单时由菜单项打开队列） -->
+        {#if !isFolded('queue') && player.playlist.length > 0}
           <button
             bind:this={queueBtnEl}
             class="rounded-md p-1.5 transition hover:bg-base-200 sm:p-2 {player.queueOpen ? 'text-accent' : ''}"
@@ -810,6 +783,36 @@
             data-player-entry="queue"
           >
             <ListMusic class="h-4 w-4" />
+          </button>
+        {/if}
+
+        <!-- 折叠级（较少用，较早折）：同名不同词算重复（随机去重开关） -->
+        {#if !isFolded('dedup')}
+          <button
+            bind:this={dedupBtnEl}
+            class="rounded-md p-1.5 transition hover:bg-base-200 sm:p-2 {player.dedupByName ? 'text-accent' : ''}"
+            onclick={() => setDedupByName(!player.dedupByName)}
+            aria-label="同名不同词算重复"
+            aria-pressed={player.dedupByName}
+            title="同名不同词算重复"
+            data-player-entry="dedup"
+          >
+            <Repeat class="h-4 w-4" />
+          </button>
+        {/if}
+
+        <!-- 折叠级（最不常用，最先折）：随机避开同名（随机池是否回避已播同名歌） -->
+        {#if !isFolded('skip')}
+          <button
+            bind:this={skipBtnEl}
+            class="rounded-md p-1.5 transition hover:bg-base-200 sm:p-2 {player.shuffleSkipSameTitle ? 'text-accent' : ''}"
+            onclick={() => setShuffleSkipSameTitle(!player.shuffleSkipSameTitle)}
+            aria-label="随机避开同名"
+            aria-pressed={player.shuffleSkipSameTitle}
+            title="随机避开同名"
+            data-player-entry="skip"
+          >
+            <Filter class="h-4 w-4" />
           </button>
         {/if}
 
@@ -832,7 +835,8 @@
                 transition:fly={{ y: -8, duration: 160 }}
                 class="absolute bottom-full right-0 mb-2 max-h-[70dvh] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-base-300 bg-base-100 p-2 shadow-lg"
               >
-                {#if foldCount >= 1}
+                {#if isFolded('mode')}<div class="mt-1 border-t border-base-300 pt-1">{@render modeControl('row')}</div>{/if}
+                {#if isFolded('rate')}
                   <div class="mt-1 border-t border-base-300 pt-1" bind:this={rateWrapEl}>
                     <button
                       class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {player.playbackRate !== 1 ? 'text-accent' : ''}"
@@ -851,28 +855,7 @@
                     {/if}
                   </div>
                 {/if}
-                {#if foldCount >= 2}<div class="mt-1 border-t border-base-300 pt-1">{@render modeControl('row')}</div>{/if}
-                {#if foldCount >= 3}
-                  <div class="mt-1 border-t border-base-300 pt-1">
-                    <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {player.dedupByName ? 'text-accent' : ''}"
-                      onclick={() => setDedupByName(!player.dedupByName)}
-                      aria-label="同名不同词算重复" aria-pressed={player.dedupByName} title="同名不同词算重复" data-player-entry="dedup">
-                      <Repeat class="h-4 w-4" />
-                      <span>同名不同词算重复{player.dedupByName ? '：开' : '：关'}</span>
-                    </button>
-                  </div>
-                {/if}
-                {#if foldCount >= 4}
-                  <div class="mt-1 border-t border-base-300 pt-1">
-                    <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {player.shuffleSkipSameTitle ? 'text-accent' : ''}"
-                      onclick={() => setShuffleSkipSameTitle(!player.shuffleSkipSameTitle)}
-                      aria-label="随机避开同名" aria-pressed={player.shuffleSkipSameTitle} title="随机避开同名" data-player-entry="skip">
-                      <Filter class="h-4 w-4" />
-                      <span>随机避开同名{player.shuffleSkipSameTitle ? '：开' : '：关'}</span>
-                    </button>
-                  </div>
-                {/if}
-                {#if foldCount >= 5}
+                {#if isFolded('sleep')}
                   <div class="mt-1 border-t border-base-300 pt-1" bind:this={sleepWrapEl}>
                     <button
                       class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {(sleep.until != null || sleep.afterTrack) ? 'text-accent' : ''}"
@@ -893,7 +876,7 @@
                     {/if}
                   </div>
                 {/if}
-                {#if foldCount >= 6 && player.playlist.length > 0}
+                {#if isFolded('queue') && player.playlist.length > 0}
                   <div class="mt-1 border-t border-base-300 pt-1">
                     <button
                       class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {player.queueOpen ? 'text-accent' : ''}"
@@ -905,6 +888,26 @@
                     >
                       <ListMusic class="h-4 w-4" />
                       <span>播放队列</span>
+                    </button>
+                  </div>
+                {/if}
+                {#if isFolded('dedup')}
+                  <div class="mt-1 border-t border-base-300 pt-1">
+                    <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {player.dedupByName ? 'text-accent' : ''}"
+                      onclick={() => setDedupByName(!player.dedupByName)}
+                      aria-label="同名不同词算重复" aria-pressed={player.dedupByName} title="同名不同词算重复" data-player-entry="dedup">
+                      <Repeat class="h-4 w-4" />
+                      <span>同名不同词算重复{player.dedupByName ? '：开' : '：关'}</span>
+                    </button>
+                  </div>
+                {/if}
+                {#if isFolded('skip')}
+                  <div class="mt-1 border-t border-base-300 pt-1">
+                    <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {player.shuffleSkipSameTitle ? 'text-accent' : ''}"
+                      onclick={() => setShuffleSkipSameTitle(!player.shuffleSkipSameTitle)}
+                      aria-label="随机避开同名" aria-pressed={player.shuffleSkipSameTitle} title="随机避开同名" data-player-entry="skip">
+                      <Filter class="h-4 w-4" />
+                      <span>随机避开同名{player.shuffleSkipSameTitle ? '：开' : '：关'}</span>
                     </button>
                   </div>
                 {/if}

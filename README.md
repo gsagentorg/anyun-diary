@@ -89,7 +89,7 @@ SvelteKit 2（Svelte 5 runes）+ Vite 7 + Tailwind CSS 4 + lucide-svelte；支�
 
 ## iOS App（Capacitor）
 
-静态网页壳不携带服务端：先 DEPLOY_TARGET=capacitor npm run build，再 npx cap sync ios。
+静态网页壳不携带服务端：运行 `npm run ios:sync`（等价于 `DEPLOY_TARGET=capacitor npm run build && npx cap sync ios && npx cap open ios`）。
 
 - 现代 iOS WebKit 可解码 Opus；原生 AVPlayer 接入与真机验收参考 [iOS 原生播放器验收](docs/ios-opus-test.md)，历史验收不等于本轮验证。
 - 首次填写 HTTPS 后端基础地址，保存在 localStorage。App 使用后端 /api/catalog、/api/month/[id]、/api/search 与 /api/audio/ 路由，不请求静态壳自身的数据端点。后端设置可切换并重新加载。

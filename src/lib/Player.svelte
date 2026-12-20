@@ -258,18 +258,24 @@
   function sleepApplyAt(clientX: number, clientY: number) {
     const x = sleepLocalX(clientX, clientY);
     if (x == null) return;
-    // 显示位置取「实际生效」的进度（含最少剩余时间钳制），不能显示指针原始位置。
-    const target = Math.min(sleepSeekProgress(x), sleepSeekLimit(sleep.plannedSeconds));
+    // 手柄不设上限：手指拖到哪就跟到哪，最后一分钟内同样自由（终点区是否生效见 commit）。
+    const target = sleepSeekProgress(x);
     // 手指按住不动时系统仍会报亚像素 pointermove：目标没离开死区就不改，避免线/倒计时抖动。
     if (sleepDragProgress != null && Math.abs(target - sleepDragProgress) <= SLEEP_DRAG_DEAD_ZONE) return;
     sleepDragProgress = target;
   }
 
-  /** 松手/取消：按最后位置提交一次时间轴，再把显示交回定时器 —— 位置与倒计时都不回弹。 */
+  /**
+   * 松手/取消：把最后位置提交一次，再把显示交回定时器。
+   * 拖进最后一分钟视为拖到终点：忽略终点触发（不结束定时、不暂停播放），
+   * 也就是「拖到底没有任何效果」—— 定时器保持上一个生效位置。
+   */
   function commitSleepDrag() {
     const target = sleepDragProgress;
-    if (target != null && sleep.until != null) seekSleepProgress(target);
     sleepDragProgress = null;
+    if (target == null || sleep.until == null) return;
+    if (target > sleepSeekLimit(sleep.plannedSeconds)) return;
+    seekSleepProgress(target);
   }
 
   // 拖动开始：只有落在整条竖线轨道上才算（竖线以外保持原样，不误触）。

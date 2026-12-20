@@ -176,12 +176,20 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem('anyun-session-v2')), null);
   assert.deepEqual(errors, []); return stopped;
  });
- await check('running-sleep-line-drag-minimum-and-pointercancel-chromium', async () => {
+ await check('running-sleep-line-drag-end-zone-is-ignored-chromium', async () => {
   const { page, errors } = await setup(); await begin(page);
   await (await control(page, '睡眠定时器')).click();
   await page.getByRole('button', { name: '15分', exact: true }).click();
   const svg = page.locator('svg[aria-label*="音量变化示意"]');
-  await page.locator('[data-sleep-handle]').waitFor();
+  const handle = page.locator('[data-sleep-handle]');
+  await handle.waitFor();
+  const percent = async () => Number(await handle.getAttribute('aria-valuenow'));
+  const secondsLeft = async () => {
+   const text = await page.getByRole('status').filter({ hasText: /进行中：.*剩余/ }).innerText();
+   const m = text.match(/剩余 (\d+):(\d+)/);
+   assert.ok(m, 'running status must show remaining time: ' + text);
+   return Number(m[1]) * 60 + Number(m[2]);
+  };
   async function point(targetX) {
    return svg.evaluate((el, targetX) => {
     const c = el.querySelector('[data-sleep-position]');
@@ -194,19 +202,35 @@ try {
   }
   let p = await point(90); assert.ok(p.distanceFromDot > 10, 'start on vertical line, well outside circle');
   await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.endX, p.endY, { steps: 8 }); await page.mouse.up();
-  const midway = Number(await page.locator('[data-sleep-handle]').getAttribute('aria-valuenow'));
+  const midway = await percent();
   assert.ok(midway >= 48 && midway <= 52, 'line drag should move to midpoint: ' + midway);
+  const midwayLeft = await secondsLeft();
+  assert.ok(midwayLeft >= 445 && midwayLeft <= 450, 'midpoint keeps 7m30: ' + midwayLeft);
+  // 终点区：手柄不设上限，拖到最右端仍跟手；松手忽略终点触发 —— 定时器保持原值、播放不停。
   p = await point(180); await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.endX, p.endY, { steps: 8 });
-  const clamped = Number(await page.locator('[data-sleep-handle]').getAttribute('aria-valuenow'));
-  const remainingText = await page.getByRole('status').filter({ hasText: /进行中：.*剩余/ }).innerText();
-  assert.ok(clamped >= 92 && clamped <= 93, '15 minute run must clamp at 14 minutes elapsed: ' + clamped);
-  assert.match(remainingText, /剩余 01:00/, 'drag must retain at least one minute at application time: ' + remainingText);
-  // Browser-generated mouse pointerdown/move above; only the cancellation event is injected.
+  const endPreview = await percent();
+  assert.ok(endPreview >= 95, 'handle must follow the finger into the end zone: ' + endPreview);
+  const endPreviewText = await page.getByRole('status').filter({ hasText: /进行中：.*剩余/ }).innerText();
+  assert.match(endPreviewText, /剩余 00:0\d/, 'end-zone preview shows the finger position: ' + endPreviewText);
+  // 只注入 pointercancel 以外的真实手势：先取消，再验证松手路径同样不生效。
   await svg.dispatchEvent('pointercancel', { pointerId: 1, pointerType: 'mouse', bubbles: true });
   await page.mouse.move(p.x, p.y, { steps: 6 }); await page.mouse.up();
-  const afterCancel = Number(await page.locator('[data-sleep-handle]').getAttribute('aria-valuenow'));
-  assert.ok(Math.abs(afterCancel - clamped) <= 1, 'cancel must not revert or continue dragging');
-  assert.deepEqual(errors, []); return { midway, clamped, remainingText, afterCancel, engine: 'Chromium; not iOS' };
+  const afterCancel = await percent();
+  assert.ok(Math.abs(afterCancel - midway) <= 2, 'end-zone cancel keeps the last applied position: ' + afterCancel);
+  const afterCancelLeft = await secondsLeft();
+  assert.ok(afterCancelLeft <= midwayLeft && afterCancelLeft >= midwayLeft - 5, 'timer keeps counting from the applied position: ' + midwayLeft + '→' + afterCancelLeft);
+  assert.equal((await audioState(page)).paused, false, 'ignoring the end trigger must not stop playback');
+  // 再拖一次到终点区并正常松手：同样没有效果。
+  p = await point(176); await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.endX, p.endY, { steps: 8 });
+  assert.ok((await percent()) >= 94, 'second end-zone drag previews freely');
+  await page.mouse.up();
+  const afterRelease = await percent();
+  assert.ok(Math.abs(afterRelease - midway) <= 2, 'end-zone release has no effect: ' + afterRelease);
+  const afterReleaseLeft = await secondsLeft();
+  assert.ok(afterReleaseLeft <= afterCancelLeft && afterReleaseLeft >= afterCancelLeft - 5, 'timer unchanged by the ignored drag: ' + afterCancelLeft + '→' + afterReleaseLeft);
+  assert.equal((await audioState(page)).paused, false, 'playback continues after an ignored end-zone drag');
+  assert.deepEqual(errors, []);
+  return { midway, midwayLeft, endPreview, afterCancel, afterCancelLeft, afterRelease, afterReleaseLeft, engine: 'Chromium; not iOS' };
  });
  await check('running-sleep-line-drag-hold-and-release-chromium', async () => {
   const { page, errors } = await setup(); await begin(page);
@@ -264,19 +288,11 @@ try {
    const nowX = await dotX();
    assert.ok(Math.abs(nowX - targetX) <= 0.6, 'slow drag must track the pointer at x=' + targetX + ', got ' + nowX);
   }
-  // 最少剩余时间钳制不变：2 分钟档最多拖到 50%。
-  const edge = await screenPoint(175);
-  await page.mouse.move(edge.endX, edge.endY, { steps: 4 });
-  await page.waitForTimeout(150);
-  const clamped = await percent();
-  assert.equal(clamped, 50, '2-minute run must clamp at one minute remaining: ' + clamped);
-  const leftAtClamp = await secondsLeft();
-  assert.ok(leftAtClamp >= 55 && leftAtClamp <= 60, 'clamp must keep at least one minute: ' + leftAtClamp);
-  assert.ok(Math.abs((await dotX()) - 90) <= 0.6, 'clamped line must show the applied position, not the raw pointer');
-  // 松手：位置与倒计时都从选中位置继续（不回弹），随后倒计时正常推进。
+  // 松手：位置与倒计时都从选中位置继续，随后倒计时正常推进。
   await page.mouse.up();
   const released = await percent();
-  assert.equal(released, clamped, 'release must keep the selected position: ' + released);
+  assert.ok(released >= 49 && released <= 52, 'release must keep the selected position: ' + released);
+  assert.ok(Math.abs((await dotX()) - 90) <= 1.5, 'released line sits at the selected position');
   const leftAtRelease = await secondsLeft();
   assert.ok(leftAtRelease >= 54 && leftAtRelease <= 60, 'release keeps the selected remaining time: ' + leftAtRelease);
   await page.waitForTimeout(1400);
@@ -284,13 +300,28 @@ try {
   assert.ok(afterRelease > released && afterRelease <= released + 3, 'timer must resume advancing after release: ' + released + '→' + afterRelease);
   const leftAfterRelease = await secondsLeft();
   assert.ok(leftAfterRelease < leftAtRelease && leftAfterRelease >= leftAtRelease - 3, 'countdown must resume from the selected position: ' + leftAtRelease + '→' + leftAfterRelease);
+  // 终点区：单独一次手势，手柄自由跟手进入最后一分钟，松手忽略终点触发 —— 定时器不变、播放不停。
+  const beforeEdge = await percent();
+  const leftBeforeEdge = await secondsLeft();
+  const edge = await screenPoint(175);
+  await page.mouse.move(edge.x, edge.y); await page.mouse.down();
+  await page.mouse.move(edge.endX, edge.endY, { steps: 4 });
+  await page.waitForTimeout(150);
+  const endPreview = await percent();
+  assert.ok(endPreview >= 94, 'end-zone handle must follow the finger: ' + endPreview);
+  await page.mouse.up();
+  const afterEdge = await percent();
+  assert.ok(Math.abs(afterEdge - beforeEdge) <= 2, 'end-zone drag has no effect: ' + beforeEdge + '→' + afterEdge);
+  const leftAfterEdge = await secondsLeft();
+  assert.ok(leftAfterEdge <= leftBeforeEdge && leftAfterEdge >= leftBeforeEdge - 4, 'ignored end-zone drag leaves the timer alone: ' + leftBeforeEdge + '→' + leftAfterEdge);
+  assert.equal((await audioState(page)).paused, false, 'ignored end-zone drag must not stop playback');
   // 松手后方向键仍可用（向左即在钳制区间内）。
   const beforeKey = await percent();
   await handle.focus(); await page.keyboard.press('ArrowLeft');
   const afterKey = await percent();
   assert.ok(afterKey <= beforeKey && afterKey >= beforeKey - 3, 'keyboard adjustment must keep working after a drag: ' + beforeKey + '→' + afterKey);
   assert.deepEqual(errors, []);
-  return { grabbed, held, clamped, released, afterRelease, leftBefore, leftAfterHold, leftAtRelease, leftAfterRelease, engine: 'Chromium mouse; not iOS' };
+  return { grabbed, held, released, afterRelease, leftBefore, leftAfterHold, leftAtRelease, leftAfterRelease, endPreview, afterEdge, engine: 'Chromium mouse; not iOS' };
  });
  await check('running-sleep-line-drag-touch-hold-no-flicker-chromium', async () => {
   // 复现 #26 的真机路径：hasTouch 上下文 + 触摸指针事件；手指按住时系统仍上报

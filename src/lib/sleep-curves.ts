@@ -116,17 +116,20 @@ export const SLEEP_AXIS_WIDTH = SLEEP_CURVE_WIDTH;
  * dot-sized target is unreliable on iOS.
  */
 export const SLEEP_TRACK_HALF_WIDTH = 13;
-/** Minimum remaining time so a drag near the right edge cannot stop playback instantly.
- * Literal rather than `MIN_SLEEP_SECONDS` to keep module-init order independent. */
-export const SLEEP_MIN_REMAINING_SECONDS = 60;
-
 /** Clamp a point on the curve axis to the plotted range. */
 export function clampCurveX(x: number): number {
   return Number.isFinite(x) ? Math.max(0, Math.min(SLEEP_CURVE_WIDTH, x)) : 0;
 }
+/** Viewbox units near either end that snap to 0/1 so the handle can reach both ends. */
+export const SLEEP_EDGE_SNAP = 1.5;
 /** Curve x coordinate to fade progress (0 = start, 1 = deadline). */
 export function sleepSeekProgress(x: number): number {
-  return clampCurveX(x) / SLEEP_CURVE_WIDTH;
+  const c = clampCurveX(x);
+  // 手指/指针的落点按像素量化，离端点差一两个单位就永远到不了 100%/0%；
+  // 端点附近吸附，保证两端都真的可达。
+  if (c >= SLEEP_CURVE_WIDTH - SLEEP_EDGE_SNAP) return 1;
+  if (c <= SLEEP_EDGE_SNAP) return 0;
+  return c / SLEEP_CURVE_WIDTH;
 }
 /** Hit test for the drag track: the full vertical line, not just the marker dot. */
 export function sleepTrackHit(pointerX: number, handleX: number, halfWidth = SLEEP_TRACK_HALF_WIDTH): boolean {
@@ -141,11 +144,6 @@ export function sleepTrackHit(pointerX: number, handleX: number, halfWidth = SLE
  * Deliberate slow drags move far beyond it.
  */
 export const SLEEP_DRAG_DEAD_ZONE = 0.01;
-/** Progress a drag may reach without dropping below the minimum remaining time. */
-export function sleepSeekLimit(plannedSeconds: number): number {
-  if (!Number.isFinite(plannedSeconds) || plannedSeconds <= 0) return 0;
-  return Math.max(0, 1 - Math.min(plannedSeconds, SLEEP_MIN_REMAINING_SECONDS) / plannedSeconds);
-}
 /** A dragged end may never shorten the timer below one minute. */
 export const MIN_SLEEP_SECONDS = 60;
 export const MIN_SLEEP_MINUTES = 1;

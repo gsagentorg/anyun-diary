@@ -16,7 +16,7 @@ export function setPlayerCatalog(audios: DiaryAudio[]) {
 import { trackKeyOf, pickShuffleIndex, shuffleAvoidIdx, peekShuffleNext, peekShufflePrev } from './playlist-core';
 import { hasLyrics, lyricsFingerprint, lyricDisplayIndexAt, sameTimeGroupBounds } from './lyrics';
 import { SleepAudio } from './sleep-audio';
-import { DEFAULT_SLEEP_CUSTOM, SLEEP_CUSTOM_VERSION, parseSleepCustom, sleepCustomSnapshot, validateSleepCustom, type SleepCustomParameters, isSleepMode, MIN_SLEEP_SECONDS, sleepSeekLimit, type SleepMode } from './sleep-curves';
+import { DEFAULT_SLEEP_CUSTOM, SLEEP_CUSTOM_VERSION, parseSleepCustom, sleepCustomSnapshot, validateSleepCustom, type SleepCustomParameters, isSleepMode, type SleepMode } from './sleep-curves';
 import { nextPlayMode, isPlayMode, type PlayMode } from './play-mode';
 
 export type { Track };
@@ -1069,7 +1069,7 @@ export function startSleep(minutes: number | null, afterTrack = false) {
 export function adjustSleepEnd(remainingSeconds: number) {
   if (sleep.until == null || sleep.started == null) return;
   if (!Number.isFinite(remainingSeconds)) return;
-  const seconds = Math.max(MIN_SLEEP_SECONDS, Math.round(remainingSeconds));
+  const seconds = Math.max(0, Math.round(remainingSeconds));
   const now = Date.now();
   sleep.fired = false;
   sleep.until = now + seconds * 1000;
@@ -1079,18 +1079,13 @@ export function adjustSleepEnd(remainingSeconds: number) {
 }
 
 /** Seek the curve phase while preserving the selected total duration. */
-/**
- * Seek the curve phase while preserving the selected total duration.
- * `allowEnd` lets a released drag reach 100% so the timer ends naturally on the
- * next tick; keyboard/other callers keep the one-minute guard against slips.
- */
-export function seekSleepProgress(progress: number, allowEnd = false) {
+/** Seek the curve phase while preserving the selected total duration. */
+export function seekSleepProgress(progress: number) {
   if (sleep.until == null || !Number.isFinite(progress)) return;
   const duration = sleep.plannedSeconds * 1000;
   if (!(duration > 0)) return;
-  // 默认最多只能到剩 1 分钟：手一滑不应该直接把整晚的音乐停掉。
-  const limit = allowEnd ? 1 : sleepSeekLimit(sleep.plannedSeconds);
-  const t = Math.max(0, Math.min(limit, progress));
+  // 不设下限：拖到最右端就是让定时器自然到期（拖动中不提交，见 Player 的 commitSleepDrag）。
+  const t = Math.max(0, Math.min(1, progress));
   const now = Date.now();
   sleep.started = now - t * duration;
   sleep.until = sleep.started + duration;

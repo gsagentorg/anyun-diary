@@ -6,7 +6,7 @@
   import { fmtClockShort, dateCard } from './types';
   import { hasLyrics } from './lyrics';
   import { usesNativeAudio } from './native-audio';
-  import { SLEEP_MODES, SLEEP_CURVE_WIDTH, SLEEP_TRACK_HALF_WIDTH, SLEEP_MIN_REMAINING_SECONDS, SLEEP_DRAG_DEAD_ZONE, clampCurveX, isSleepMode, sleepCurvePath, sleepCurvePoint, sleepProgress, sleepSeekProgress, sleepStage, sleepTrackHit } from './sleep-curves';
+  import { SLEEP_MODES, SLEEP_CURVE_WIDTH, SLEEP_TRACK_HALF_WIDTH, SLEEP_DRAG_DEAD_ZONE, clampCurveX, isSleepMode, sleepCurvePath, sleepCurvePoint, sleepProgress, sleepSeekProgress, sleepStage, sleepTrackHit } from './sleep-curves';
   import { PLAY_MODES, playModeLabel } from './play-mode';
   import { Pause, Play, SkipBack, SkipForward, MoonStar, Shuffle, Repeat1, ListOrdered, ListMusic, Gauge, MoreVertical, Repeat, Filter } from 'lucide-svelte';
 
@@ -72,16 +72,6 @@
   const currentSleepStage = $derived(sleepStage(shownSleepMode.id, sleepPosition, shownSleepCustom));
   const sleepElapsed = $derived(Math.max(0, Math.floor(sleepTotalMs / 1000 - sleepDisplayRemaining)));
   const sleepBaseSeconds = $derived(sleepRunning ? Math.max(1, sleep.plannedSeconds) : 0);
-  // 手柄横坐标：运行中按剩余比例落位；未启动时停在右端表示整档。
-  const sleepCurveWidth = $derived.by(() => {
-    if (sleepRunning) {
-      const base = Math.max(1, sleep.plannedSeconds);
-      const minP = Math.min(180, (180 * SLEEP_MIN_REMAINING_SECONDS) / base);
-      const p = (180 * Math.max(0, sleep.remaining)) / base;
-      return Math.max(minP, Math.min(180, p));
-    }
-    return 180;
-  });
   const sleepHandleLabel = $derived(
     sleepRunning
       ? `睡眠结束时间手柄，剩余 ${fmtClockShort(sleepDisplayRemaining)}，左右拖动或方向键调整`
@@ -274,7 +264,7 @@
     const target = sleepDragProgress;
     sleepDragProgress = null;
     if (target == null || sleep.until == null) return;
-    seekSleepProgress(target, true);
+    seekSleepProgress(target);
   }
 
   // 拖动开始：只有落在整条竖线轨道上才算（竖线以外保持原样，不误触）。

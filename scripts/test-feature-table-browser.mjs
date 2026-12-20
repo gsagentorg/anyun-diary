@@ -210,15 +210,15 @@ try {
   // 拖到最右端并按住：线可以到终点，但拖动中不结束任何东西（不暂停、不定时归零）。
   p = await point(180); await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.endX, p.endY, { steps: 8 });
   const endPreview = await percent();
-  assert.ok(endPreview >= 99, 'handle must follow the finger to the end: ' + endPreview);
+  assert.equal(endPreview, 100, 'handle must reach exactly 100% (no one-minute floor, end snaps): ' + endPreview);
   const endPreviewText = await running().innerText();
-  assert.match(endPreviewText, /剩余 00:0\d/, 'end preview shows the final second(s): ' + endPreviewText);
+  assert.match(endPreviewText, /剩余 00:00/, 'end preview shows 00:00: ' + endPreviewText);
   await page.waitForTimeout(650);
   assert.equal((await audioState(page)).paused, false, 'holding at the end must not stop playback');
   assert.equal(await running().count(), 1, 'holding at the end must not end the timer');
-  // 松手：按该位置正常生效 —— 定时器自然走到到期并停止。
+  // 松手：按该位置正常生效 —— 定时器立即到期并停止。
   await page.mouse.up();
-  await page.waitForTimeout(1600);
+  await page.waitForTimeout(150);
   assert.equal(await running().count(), 0, 'released at the end ends the timer');
   assert.equal((await audioState(page)).paused, true, 'released at the end stops playback naturally');
   assert.deepEqual(errors, []);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { sleepGain, sleepCurvePath, sleepCurvePoint, sleepProgress, sleepStage, sleepSecondsFromHandle, sleepMinutesFromHandle, sleepSeekProgress, sleepSeekLimit, sleepTrackHit, SLEEP_MODES, SLEEP_TRACK_HALF_WIDTH, SLEEP_DRAG_DEAD_ZONE, isSleepMode, MIN_SLEEP_SECONDS, MIN_SLEEP_MINUTES } from '../src/lib/sleep-curves.ts';
+import { sleepGain, sleepCurvePath, sleepCurvePoint, sleepProgress, sleepStage, sleepSecondsFromHandle, sleepMinutesFromHandle, sleepSeekProgress, SLEEP_EDGE_SNAP, sleepTrackHit, SLEEP_MODES, SLEEP_TRACK_HALF_WIDTH, SLEEP_DRAG_DEAD_ZONE, isSleepMode, MIN_SLEEP_SECONDS, MIN_SLEEP_MINUTES } from '../src/lib/sleep-curves.ts';
 import { SleepAudio } from '../src/lib/sleep-audio.ts';
 let checks = 0;
 function ok(value, message) { assert.ok(value, message); checks++; }
@@ -76,8 +76,9 @@ ok(sleepTrackHit(60, 90, 40), 'custom half width honoured');
 ok(SLEEP_TRACK_HALF_WIDTH * 2 >= 26, 'hit band is wider than a dot');
 ok(sleepSeekProgress(90) === 0.5 && sleepSeekProgress(-10) === 0 && sleepSeekProgress(999) === 1, 'seek progress from curve x');
 ok(sleepSeekProgress(NaN) === 0, 'invalid seek x maps to start');
-ok(sleepSeekLimit(60) === 0 && Math.abs(sleepSeekLimit(600) - 0.9) < 1e-12, 'seek limit keeps one minute');
-ok(sleepSeekLimit(0) === 0 && sleepSeekLimit(NaN) === 0, 'seek limit safe on empty timers');
+ok(sleepSeekProgress(180) === 1 && sleepSeekProgress(179) === 1, 'end of the axis snaps to exactly 100%');
+ok(sleepSeekProgress(0) === 0 && sleepSeekProgress(1) === 0, 'start of the axis snaps to exactly 0%');
+ok(SLEEP_EDGE_SNAP > 0 && SLEEP_EDGE_SNAP < 3, 'end snap is a couple of viewBox units');
 ok(SLEEP_DRAG_DEAD_ZONE > 0 && SLEEP_DRAG_DEAD_ZONE <= 0.02, 'drag dead zone swallows sub-pixel jitter only');
 
 // Position and stage indicators share the exact geometry of the preview curve.
@@ -289,9 +290,9 @@ ok(curves.length > beforeDragCurve, 'drag reschedules native automation');
 const dragProgress = (now - dragStartedAt) / (sleep.until - dragStartedAt);
 ok(Math.abs(curves.at(-1).values[0] - sleepGain('gentle', dragProgress)) < 1e-6, 'drag reschedule starts from current gain');
 adjustSleepEnd(5);
-ok(sleep.remaining === MIN_SLEEP_SECONDS && sleep.until === now + 60000, 'drag never goes below the 60s floor');
+ok(sleep.remaining === 5 && sleep.until === now + 5000, 'drag has no one-minute floor');
 adjustSleepEnd(NaN);
-ok(sleep.remaining === MIN_SLEEP_SECONDS, 'invalid drag distance ignored');
+ok(sleep.remaining === 5, 'invalid drag distance ignored');
 cancelSleep();
 ok(sleep.plannedSeconds === 0 && sleep.until === null, 'cancel clears the planned window');
 
@@ -301,16 +302,15 @@ ok(sleep.plannedSeconds === 900 && sleep.remaining === 450, '15-minute halfway r
 ok(sleep.progress === 0.5 && sleep.until - sleep.started === 900000, 'point and time share stable duration');
 ok(Math.abs(curves.at(-1).values[0] - sleepGain('gentle', 0.5)) < 1e-6, 'audio uses exact dot phase');
 seekSleepProgress(0.95);
-ok(sleep.remaining === MIN_SLEEP_SECONDS && Math.abs(sleep.progress - (1 - MIN_SLEEP_SECONDS / 900)) < 1e-9, 'drag stops at the one-minute floor');
+ok(sleep.remaining === 45 && sleep.progress === 0.95, 'seek below one minute applies exactly');
 seekSleepProgress(0.25);
 ok(sleep.remaining === 675 && sleep.progress === 0.25, 'backwards seek restores earlier phase');
-seekSleepProgress(1);
-ok(sleep.until !== null && !sleep.fired && sleep.remaining === MIN_SLEEP_SECONDS, 'dragging to the end still leaves a minute (stop = cancel button)');
+seekSleepProgress(0.9);
+ok(sleep.remaining === 90 && sleep.progress === 0.9, 'seek above 90% applies');
 seekSleepProgress(NaN);
-ok(sleep.until !== null && sleep.remaining === MIN_SLEEP_SECONDS, 'invalid seek input leaves the timer untouched');
-// 松手提交（allowEnd）：拖到最右端按普通到期自然结束，而不是被一分钟下限挡住。
-seekSleepProgress(1, true);
-ok(sleep.fired && sleep.until === null, 'released drag at the end ends the timer naturally');
+ok(sleep.until !== null && sleep.remaining === 90, 'invalid seek input leaves the timer untouched');
+seekSleepProgress(1);
+ok(sleep.fired && sleep.until === null, 'dragging to the end ends the timer naturally');
 cancelSleep();
 ok(sleep.until === null, 'cancel clears the dragged timer');
 console.log(`sleep: ${checks} checks passed`);

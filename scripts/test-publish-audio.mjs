@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {publish,prepareAudio,resolveCacheDir,resolveConcurrency} from './publish-data.mjs';
+import {mergePartialByFile,publish,prepareAudio,publishedAudioByFile,resolveCacheDir,resolveConcurrency} from './publish-data.mjs';
 import {localStore} from '../src/lib/server/storage.mjs';
 import {monthBounds} from '../src/lib/server/months.mjs';
 
@@ -279,4 +279,53 @@ test('publish confirms each upload from PUT metadata or one HEAD when reported',
   const muteManifest=await publish(audios,media,mute,{now});
   assert.equal(typeof muteManifest.revision,'string','publish completes without any verification surface');
   assert(audioKeys().length===2);
+});
+
+
+test('filename reuse: a published file keeps its object without any media',async()=>{
+  const root=await workspace('reuse');const store=localStore(root);
+  const {audios,media,now}=await preparedPublication('reuse');
+  const first=await publish(audios,media,store,{now});
+  const firstBlock=JSON.parse(await (await store.read(first.months[0].key)).text());
+  const firstKeys=new Map(firstBlock.audios.map(a=>[a.file,a.opus]));
+  const reuse=await publishedAudioByFile(store,first);
+  const manifest=await publish(audios,new Map(),store,{now,previous:first,reuse});
+  assert.equal(manifest.revision,first.revision,'reused objects leave the release unchanged');
+  const block=JSON.parse(await (await store.read(manifest.months[0].key)).text());
+  for(const a of block.audios)assert.equal(a.opus,firstKeys.get(a.file),'published object is kept by filename');
+});
+
+test('force mode re-resolves audio by byte digest instead of the published object',async()=>{
+  const root=await workspace('force');const store=localStore(root);
+  const {audios,media,now}=await preparedPublication('force');
+  const first=await publish(audios,media,store,{now});
+  const firstBlock=JSON.parse(await (await store.read(first.months[0].key)).text());
+  const firstKeys=new Map(firstBlock.audios.map(a=>[a.file,a.opus]));
+  // A fresh transcode of the same sources yields different bytes, so no reuse must happen.
+  const encoded=await workspace('force-encoded');
+  const fresh=new Map();
+  for(const a of audios){
+    const file=join(encoded,a.file);
+    await writeFile(file,Buffer.concat([Buffer.from('OggS'),Buffer.from('re-encoded-'+a.id)]));
+    fresh.set(a.id,file);
+  }
+  const manifest=await publish(audios,fresh,store,{now,previous:first,reuse:new Map()});
+  assert.notEqual(manifest.revision,first.revision);
+  const block=JSON.parse(await (await store.read(manifest.months[0].key)).text());
+  for(const a of block.audios)assert.notEqual(a.opus,firstKeys.get(a.file),'force resolves the key from the new bytes');
+});
+
+test('partial publish keeps files that are not in this run',async()=>{
+  const previous=new Map([
+    ['old-a.m4a',{id:'a',file:'old-a.m4a',opus:'audio/'+'a'.repeat(64)+'.opus'}],
+    ['old-b.m4a',{id:'b',file:'old-b.m4a',opus:'audio/'+'b'.repeat(64)+'.opus'}]
+  ]);
+  const derived=[
+    {id:'b',file:'old-b.m4a',title:'B updated',startAt:2},
+    {id:'c',file:'new-c.m4a',title:'C',startAt:3}
+  ];
+  const merged=mergePartialByFile(previous,derived);
+  assert.deepEqual(merged.map(a=>a.file).sort(),['new-c.m4a','old-a.m4a','old-b.m4a']);
+  assert.equal(merged.find(a=>a.file==='old-b.m4a').title,'B updated','derived wins for the same filename');
+  assert.equal(merged.find(a=>a.file==='new-c.m4a').id,'c');
 });

@@ -308,6 +308,9 @@ seekSleepProgress(1);
 ok(sleep.until !== null && !sleep.fired && sleep.remaining === MIN_SLEEP_SECONDS, 'dragging to the end still leaves a minute (stop = cancel button)');
 seekSleepProgress(NaN);
 ok(sleep.until !== null && sleep.remaining === MIN_SLEEP_SECONDS, 'invalid seek input leaves the timer untouched');
+// 松手提交（allowEnd）：拖到最右端按普通到期自然结束，而不是被一分钟下限挡住。
+seekSleepProgress(1, true);
+ok(sleep.fired && sleep.until === null, 'released drag at the end ends the timer naturally');
 cancelSleep();
 ok(sleep.until === null, 'cancel clears the dragged timer');
 console.log(`sleep: ${checks} checks passed`);

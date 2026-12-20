@@ -1079,12 +1079,18 @@ export function adjustSleepEnd(remainingSeconds: number) {
 }
 
 /** Seek the curve phase while preserving the selected total duration. */
-export function seekSleepProgress(progress: number) {
+/**
+ * Seek the curve phase while preserving the selected total duration.
+ * `allowEnd` lets a released drag reach 100% so the timer ends naturally on the
+ * next tick; keyboard/other callers keep the one-minute guard against slips.
+ */
+export function seekSleepProgress(progress: number, allowEnd = false) {
   if (sleep.until == null || !Number.isFinite(progress)) return;
   const duration = sleep.plannedSeconds * 1000;
   if (!(duration > 0)) return;
-  // 拖动最多只能到剩 1 分钟：手一滑不应该直接把整晚的音乐停掉。
-  const t = Math.max(0, Math.min(sleepSeekLimit(sleep.plannedSeconds), progress));
+  // 默认最多只能到剩 1 分钟：手一滑不应该直接把整晚的音乐停掉。
+  const limit = allowEnd ? 1 : sleepSeekLimit(sleep.plannedSeconds);
+  const t = Math.max(0, Math.min(limit, progress));
   const now = Date.now();
   sleep.started = now - t * duration;
   sleep.until = sleep.started + duration;

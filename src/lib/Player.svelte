@@ -6,7 +6,7 @@
   import { fmtClockShort, dateCard } from './types';
   import { hasLyrics } from './lyrics';
   import { usesNativeAudio } from './native-audio';
-  import { SLEEP_MODES, SLEEP_CURVE_WIDTH, SLEEP_TRACK_HALF_WIDTH, SLEEP_MIN_REMAINING_SECONDS, SLEEP_DRAG_DEAD_ZONE, clampCurveX, isSleepMode, sleepCurvePath, sleepCurvePoint, sleepProgress, sleepSeekLimit, sleepSeekProgress, sleepStage, sleepTrackHit } from './sleep-curves';
+  import { SLEEP_MODES, SLEEP_CURVE_WIDTH, SLEEP_TRACK_HALF_WIDTH, SLEEP_MIN_REMAINING_SECONDS, SLEEP_DRAG_DEAD_ZONE, clampCurveX, isSleepMode, sleepCurvePath, sleepCurvePoint, sleepProgress, sleepSeekProgress, sleepStage, sleepTrackHit } from './sleep-curves';
   import { PLAY_MODES, playModeLabel } from './play-mode';
   import { Pause, Play, SkipBack, SkipForward, MoonStar, Shuffle, Repeat1, ListOrdered, ListMusic, Gauge, MoreVertical, Repeat, Filter } from 'lucide-svelte';
 
@@ -267,15 +267,14 @@
 
   /**
    * 松手/取消：把最后位置提交一次，再把显示交回定时器。
-   * 拖进最后一分钟视为拖到终点：忽略终点触发（不结束定时、不暂停播放），
-   * 也就是「拖到底没有任何效果」—— 定时器保持上一个生效位置。
+   * 拖动中不结束任何东西（不提交、不触发到期停止）；松手后才按该位置正常生效，
+   * 拖到最右端就是让定时器自然到期。
    */
   function commitSleepDrag() {
     const target = sleepDragProgress;
     sleepDragProgress = null;
     if (target == null || sleep.until == null) return;
-    if (target > sleepSeekLimit(sleep.plannedSeconds)) return;
-    seekSleepProgress(target);
+    seekSleepProgress(target, true);
   }
 
   // 拖动开始：只有落在整条竖线轨道上才算（竖线以外保持原样，不误触）。

@@ -176,7 +176,7 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem('anyun-session-v2')), null);
   assert.deepEqual(errors, []); return stopped;
  });
- await check('running-sleep-line-drag-end-zone-is-ignored-chromium', async () => {
+ await check('running-sleep-line-drag-end-acts-only-on-release-chromium', async () => {
   const { page, errors } = await setup(); await begin(page);
   await (await control(page, '睡眠定时器')).click();
   await page.getByRole('button', { name: '15分', exact: true }).click();
@@ -184,8 +184,9 @@ try {
   const handle = page.locator('[data-sleep-handle]');
   await handle.waitFor();
   const percent = async () => Number(await handle.getAttribute('aria-valuenow'));
+  const running = () => page.getByRole('status').filter({ hasText: /进行中：.*剩余/ });
   const secondsLeft = async () => {
-   const text = await page.getByRole('status').filter({ hasText: /进行中：.*剩余/ }).innerText();
+   const text = await running().innerText();
    const m = text.match(/剩余 (\d+):(\d+)/);
    assert.ok(m, 'running status must show remaining time: ' + text);
    return Number(m[1]) * 60 + Number(m[2]);
@@ -206,31 +207,22 @@ try {
   assert.ok(midway >= 48 && midway <= 52, 'line drag should move to midpoint: ' + midway);
   const midwayLeft = await secondsLeft();
   assert.ok(midwayLeft >= 445 && midwayLeft <= 450, 'midpoint keeps 7m30: ' + midwayLeft);
-  // 终点区：手柄不设上限，拖到最右端仍跟手；松手忽略终点触发 —— 定时器保持原值、播放不停。
+  // 拖到最右端并按住：线可以到终点，但拖动中不结束任何东西（不暂停、不定时归零）。
   p = await point(180); await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.endX, p.endY, { steps: 8 });
   const endPreview = await percent();
-  assert.ok(endPreview >= 95, 'handle must follow the finger into the end zone: ' + endPreview);
-  const endPreviewText = await page.getByRole('status').filter({ hasText: /进行中：.*剩余/ }).innerText();
-  assert.match(endPreviewText, /剩余 00:0\d/, 'end-zone preview shows the finger position: ' + endPreviewText);
-  // 只注入 pointercancel 以外的真实手势：先取消，再验证松手路径同样不生效。
-  await svg.dispatchEvent('pointercancel', { pointerId: 1, pointerType: 'mouse', bubbles: true });
-  await page.mouse.move(p.x, p.y, { steps: 6 }); await page.mouse.up();
-  const afterCancel = await percent();
-  assert.ok(Math.abs(afterCancel - midway) <= 2, 'end-zone cancel keeps the last applied position: ' + afterCancel);
-  const afterCancelLeft = await secondsLeft();
-  assert.ok(afterCancelLeft <= midwayLeft && afterCancelLeft >= midwayLeft - 5, 'timer keeps counting from the applied position: ' + midwayLeft + '→' + afterCancelLeft);
-  assert.equal((await audioState(page)).paused, false, 'ignoring the end trigger must not stop playback');
-  // 再拖一次到终点区并正常松手：同样没有效果。
-  p = await point(176); await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.endX, p.endY, { steps: 8 });
-  assert.ok((await percent()) >= 94, 'second end-zone drag previews freely');
+  assert.ok(endPreview >= 99, 'handle must follow the finger to the end: ' + endPreview);
+  const endPreviewText = await running().innerText();
+  assert.match(endPreviewText, /剩余 00:0\d/, 'end preview shows the final second(s): ' + endPreviewText);
+  await page.waitForTimeout(650);
+  assert.equal((await audioState(page)).paused, false, 'holding at the end must not stop playback');
+  assert.equal(await running().count(), 1, 'holding at the end must not end the timer');
+  // 松手：按该位置正常生效 —— 定时器自然走到到期并停止。
   await page.mouse.up();
-  const afterRelease = await percent();
-  assert.ok(Math.abs(afterRelease - midway) <= 2, 'end-zone release has no effect: ' + afterRelease);
-  const afterReleaseLeft = await secondsLeft();
-  assert.ok(afterReleaseLeft <= afterCancelLeft && afterReleaseLeft >= afterCancelLeft - 5, 'timer unchanged by the ignored drag: ' + afterCancelLeft + '→' + afterReleaseLeft);
-  assert.equal((await audioState(page)).paused, false, 'playback continues after an ignored end-zone drag');
+  await page.waitForTimeout(1600);
+  assert.equal(await running().count(), 0, 'released at the end ends the timer');
+  assert.equal((await audioState(page)).paused, true, 'released at the end stops playback naturally');
   assert.deepEqual(errors, []);
-  return { midway, midwayLeft, endPreview, afterCancel, afterCancelLeft, afterRelease, afterReleaseLeft, engine: 'Chromium; not iOS' };
+  return { midway, midwayLeft, endPreview, endedOnRelease: true, engine: 'Chromium; not iOS' };
  });
  await check('running-sleep-line-drag-hold-and-release-chromium', async () => {
   const { page, errors } = await setup(); await begin(page);
@@ -300,21 +292,21 @@ try {
   assert.ok(afterRelease > released && afterRelease <= released + 3, 'timer must resume advancing after release: ' + released + '→' + afterRelease);
   const leftAfterRelease = await secondsLeft();
   assert.ok(leftAfterRelease < leftAtRelease && leftAfterRelease >= leftAtRelease - 3, 'countdown must resume from the selected position: ' + leftAtRelease + '→' + leftAfterRelease);
-  // 终点区：单独一次手势，手柄自由跟手进入最后一分钟，松手忽略终点触发 —— 定时器不变、播放不停。
-  const beforeEdge = await percent();
-  const leftBeforeEdge = await secondsLeft();
+  // 拖动中经过终点不结束任何东西；拖回来松手才按位置生效。
   const edge = await screenPoint(175);
   await page.mouse.move(edge.x, edge.y); await page.mouse.down();
   await page.mouse.move(edge.endX, edge.endY, { steps: 4 });
-  await page.waitForTimeout(150);
+  await page.waitForTimeout(400);
   const endPreview = await percent();
-  assert.ok(endPreview >= 94, 'end-zone handle must follow the finger: ' + endPreview);
+  assert.ok(endPreview >= 94, 'handle must follow the finger into the end zone: ' + endPreview);
+  assert.equal((await audioState(page)).paused, false, 'crossing the end while dragging must not stop playback');
+  const back = await screenPoint(90);
+  await page.mouse.move(back.endX, back.endY, { steps: 4 });
   await page.mouse.up();
   const afterEdge = await percent();
-  assert.ok(Math.abs(afterEdge - beforeEdge) <= 2, 'end-zone drag has no effect: ' + beforeEdge + '→' + afterEdge);
+  assert.ok(afterEdge >= 49 && afterEdge <= 52, 'release at the last valid position applies: ' + afterEdge);
   const leftAfterEdge = await secondsLeft();
-  assert.ok(leftAfterEdge <= leftBeforeEdge && leftAfterEdge >= leftBeforeEdge - 4, 'ignored end-zone drag leaves the timer alone: ' + leftBeforeEdge + '→' + leftAfterEdge);
-  assert.equal((await audioState(page)).paused, false, 'ignored end-zone drag must not stop playback');
+  assert.ok(leftAfterEdge <= 60 && leftAfterEdge >= 52, 'countdown resumes from the released position: ' + leftAfterEdge);
   // 松手后方向键仍可用（向左即在钳制区间内）。
   const beforeKey = await percent();
   await handle.focus(); await page.keyboard.press('ArrowLeft');

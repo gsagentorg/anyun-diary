@@ -23,10 +23,10 @@
 		A70C00062F10000000C0FF0A /* AnyunCachePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70C00052F10000000C0FF09 /* AnyunCachePlugin.swift */; };
 		A70C00072F10000000C0FF0C /* AnyunBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70C00062F10000000C0FF0B /* AnyunBridgeViewController.swift */; };
 		A70C00082F10000000C0FF0E /* AnyunPlaybackCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = A70C00092F10000000C0FF0D /* AnyunPlaybackCache.swift */; };
-AB0011111111111111111111 /* NativePlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0022222222222222222222; };
-AB0033333333333333333333 /* NativeLyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0044444444444444444444; };
-AB0077777777777777777777 /* NativeRetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0088888888888888888888; };
-AB0055555555555555555555 /* NativeSleep.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0066666666666666666666; };
+		AB0011111111111111111111 /* NativePlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0022222222222222222222 /* NativePlayback.swift */; };
+		AB0033333333333333333333 /* NativeLyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0044444444444444444444 /* NativeLyrics.swift */; };
+		AB0055555555555555555555 /* NativeSleep.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0066666666666666666666 /* NativeSleep.swift */; };
+		AB0077777777777777777777 /* NativeRetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0088888888888888888888 /* NativeRetry.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -40,6 +40,7 @@ AB0055555555555555555555 /* NativeSleep.swift in Sources */ = {isa = PBXBuildFil
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		A70C00012F10000000C0FF01 /* AnyunCacheConstants.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnyunCacheConstants.swift; sourceTree = "<group>"; };
 		A70C00022F10000000C0FF03 /* AnyunDiskCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnyunDiskCache.swift; sourceTree = "<group>"; };
 		A70C00032F10000000C0FF05 /* AnyunCacheNetwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnyunCacheNetwork.swift; sourceTree = "<group>"; };
@@ -47,11 +48,10 @@ AB0055555555555555555555 /* NativeSleep.swift in Sources */ = {isa = PBXBuildFil
 		A70C00052F10000000C0FF09 /* AnyunCachePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnyunCachePlugin.swift; sourceTree = "<group>"; };
 		A70C00062F10000000C0FF0B /* AnyunBridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnyunBridgeViewController.swift; sourceTree = "<group>"; };
 		A70C00092F10000000C0FF0D /* AnyunPlaybackCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnyunPlaybackCache.swift; sourceTree = "<group>"; };
-		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
-AB0022222222222222222222 /* NativePlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePlayback.swift; sourceTree = "<group>"; };
-AB0044444444444444444444 /* NativeLyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeLyrics.swift; sourceTree = "<group>"; };
-AB0088888888888888888888 /* NativeRetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeRetry.swift; sourceTree = "<group>"; };
-AB0066666666666666666666 /* NativeSleep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSleep.swift; sourceTree = "<group>"; };
+		AB0022222222222222222222 /* NativePlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePlayback.swift; sourceTree = "<group>"; };
+		AB0044444444444444444444 /* NativeLyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeLyrics.swift; sourceTree = "<group>"; };
+		AB0066666666666666666666 /* NativeSleep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSleep.swift; sourceTree = "<group>"; };
+		AB0088888888888888888888 /* NativeRetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeRetry.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -94,10 +94,10 @@ AB0066666666666666666666 /* NativeSleep.swift */ = {isa = PBXFileReference; last
 				A70C00052F10000000C0FF09 /* AnyunCachePlugin.swift */,
 				A70C00062F10000000C0FF0B /* AnyunBridgeViewController.swift */,
 				A70C00092F10000000C0FF0D /* AnyunPlaybackCache.swift */,
- AB0022222222222222222222 /* NativePlayback.swift */,
- AB0044444444444444444444 /* NativeLyrics.swift */,
- AB0088888888888888888888 /* NativeRetry.swift */,
- AB0066666666666666666666 /* NativeSleep.swift */,
+				AB0022222222222222222222 /* NativePlayback.swift */,
+				AB0044444444444444444444 /* NativeLyrics.swift */,
+				AB0088888888888888888888 /* NativeRetry.swift */,
+				AB0066666666666666666666 /* NativeSleep.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -145,7 +145,6 @@ AB0066666666666666666666 /* NativeSleep.swift */ = {isa = PBXFileReference; last
 					504EC3031FED79650016851F = {
 						CreatedOnToolsVersion = 9.2;
 						LastSwiftMigration = 1100;
-						ProvisioningStyle = Automatic;
 					};
 				};
 			};
@@ -200,10 +199,10 @@ AB0066666666666666666666 /* NativeSleep.swift */ = {isa = PBXFileReference; last
 				A70C00062F10000000C0FF0A /* AnyunCachePlugin.swift in Sources */,
 				A70C00072F10000000C0FF0C /* AnyunBridgeViewController.swift in Sources */,
 				A70C00082F10000000C0FF0E /* AnyunPlaybackCache.swift in Sources */,
- AB0011111111111111111111 /* NativePlayback.swift in Sources */,
- AB0033333333333333333333 /* NativeLyrics.swift in Sources */,
- AB0077777777777777777777 /* NativeRetry.swift in Sources */,
- AB0055555555555555555555 /* NativeSleep.swift in Sources */,
+				AB0011111111111111111111 /* NativePlayback.swift in Sources */,
+				AB0033333333333333333333 /* NativeLyrics.swift in Sources */,
+				AB0077777777777777777777 /* NativeRetry.swift in Sources */,
+				AB0055555555555555555555 /* NativeSleep.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -343,9 +342,10 @@ AB0066666666666666666666 /* NativeSleep.swift */ = {isa = PBXFileReference; last
 			baseConfigurationReference = 958DCC722DB07C7200EA8C5F /* debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = JW7A997S65;
+				DEVELOPMENT_TEAM = W6HZ29W2XT;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -356,6 +356,7 @@ AB0066666666666666666666 /* NativeSleep.swift */ = {isa = PBXFileReference; last
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = top.bcw2.anyundiary;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -366,9 +367,10 @@ AB0066666666666666666666 /* NativeSleep.swift */ = {isa = PBXFileReference; last
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = JW7A997S65;
+				DEVELOPMENT_TEAM = W6HZ29W2XT;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -378,6 +380,7 @@ AB0066666666666666666666 /* NativeSleep.swift */ = {isa = PBXFileReference; last
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = top.bcw2.anyundiary;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";

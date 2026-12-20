@@ -2,7 +2,7 @@
 import {onMount,untrack,tick} from 'svelte';
 import {page} from '$app/state';
 import {player,setPlayerCatalog} from '$lib/player.svelte.ts';
-import {backend,initBackend,fetchIndex,recoverCatalog,loadMonth,currentMonthId,isNativeApp} from '$lib/backend.svelte';
+import {backend,initBackend,fetchIndex,recoverCatalog,loadMonth,currentMonthId,isNativeApp,apiBase} from '$lib/backend.svelte';
 import {browseWindow} from '$lib/supply.js';
 import {theme,toggleTheme} from '$lib/theme.svelte.ts';
 import * as publicEnv from '$env/static/public';
@@ -43,6 +43,8 @@ let heatFrom=$state(''),heatTo=$state('');
 const heatAudios=$derived(Object.values(backend.summaries).flat().filter(a=>a.startAt>=startAt&&a.startAt<endAt));
 let revealed=$state(1);
 const refs=$derived(months.slice(0,revealed));
+const pendingRefs=$derived(refs.filter(ref=>!backend.summaries[ref.id]).map(ref=>({id:ref.id,error:backend.errors[ref.id]??null})));
+function retryMonth(id:string){void loadMonth(id).catch(()=>{});}
 $effect(()=>{for(const ref of refs)if(!backend.summaries[ref.id]&&!backend.loading[ref.id]&&!backend.errors[ref.id])void loadMonth(ref.id).catch(()=>{});});
 function continueHistory(node:HTMLElement){let visible=false;const advance=()=>{if(visible&&window.scrollY>0&&revealed<months.length)revealed++;};const observer=new IntersectionObserver(entries=>{visible=entries.some(e=>e.isIntersecting);advance();},{rootMargin:'0px'});observer.observe(node);const wheel=(e:WheelEvent)=>{if(e.deltaY>0&&visible&&revealed<months.length)revealed++;};window.addEventListener('scroll',advance,{passive:true});window.addEventListener('wheel',wheel,{passive:true});return {destroy:()=>{observer.disconnect();window.removeEventListener('scroll',advance);window.removeEventListener('wheel',wheel);}};}
 onMount(()=>{
@@ -66,6 +68,7 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
     title: string | null;
     area: string | null;
     cover: string | null;
+    avatar: string | null;
     checkedAt: string;
   };
   const rawRoomId = (publicEnv as unknown as Record<string, string | undefined>)['PUBLIC_LIVE_ROOM_ID'];
@@ -75,14 +78,16 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
 
   $effect(() => {
     let id: ReturnType<typeof setInterval> | undefined;
-    // App 内没有 /api/live（服务端代理端点），跳过轮询，避免每 60s 白打一次 404
-    if (!LIVE_URL || isNativeApp()) {
+    // 后端同构：原生壳连的是已部署后端，/api/live 在其上存在，统一用 apiBase() 前缀请求
+    // （web 时 apiBase() 为空串即同源）。未配置后端前不打相对路径（会 404 到本地包）。
+    // 读取 backend.base，使 App 内配置后端后本 effect 重跑并起轮询。
+    if (!LIVE_URL || (isNativeApp() && !backend.base)) {
       liveInfo = null;
       return;
     }
     const load = async () => {
       try {
-        const res = await fetch('/api/live');
+        const res = await fetch(apiBase() + '/api/live');
         liveInfo = (await res.json()) as LiveInfo;
       } catch {
         liveInfo = null;
@@ -94,7 +99,7 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
   });
 
 
-</script><svelte:head><title>安允日记</title></svelte:head>
+</script><svelte:head><title>安允日记</title><link rel="icon" href={liveInfo?.avatar || brandSrc('avatar.png')} /></svelte:head>
 <div class="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8 {player.track ? 'pb-32' : ''}">
   <header
     class="sticky top-0 z-30 -mx-4 mb-4 border-b border-base-300 bg-base-100/85 px-4 backdrop-blur sm:-mx-6 sm:mb-6 sm:px-6 lg:-mx-8 lg:px-8"
@@ -102,7 +107,7 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
       <div class="flex items-center gap-2">
         <BrandImage
-          src={brandSrc('avatar.png')}
+          src={liveInfo?.avatar || brandSrc('avatar.png')}
           alt="安允日记"
           cls="h-8 w-8 shrink-0 rounded-full border border-base-300 object-cover"
         />
@@ -193,7 +198,7 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
     {:else if liveInfo && liveInfo.live === false}
       <div class="flex items-center gap-3 rounded-lg border border-base-300 px-3 py-2">
         <BrandImage
-          src={brandSrc('cover.jpg')}
+          src={liveInfo?.cover || brandSrc('cover.jpg')}
           alt="直播间封面"
           cls="h-9 w-16 shrink-0 rounded-md object-cover"
         />
@@ -214,7 +219,7 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
       <!-- 兜底：liveInfo 尚未拉到（首次加载/接口瞬时失败）或 live === null → 未开播版式，条不消失 -->
       <div class="flex items-center gap-3 rounded-lg border border-base-300 px-3 py-2">
         <BrandImage
-          src={brandSrc('cover.jpg')}
+          src={liveInfo?.cover || brandSrc('cover.jpg')}
           alt="直播间封面"
           cls="h-9 w-16 shrink-0 rounded-md object-cover"
         />
@@ -243,8 +248,7 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
 {#if view===2&&months.length&&!Object.keys(backend.summaries).length}
 {#if backend.errors[months[0].id]}<p role="alert">{backend.errors[months[0].id]} <button onclick={()=>void loadMonth(months[0].id).catch(()=>{})}>重试此月</button></p>{:else}<BrowseSkeleton label="正在加载热力数据…"/>{/if}
 {:else if view===2}{#await import('$lib/Heatmap.svelte') then m}<m.default audios={heatAudios} bind:from={heatFrom} bind:to={heatTo} onOlder={()=>{if(revealed<months.length){revealed++;}}}/>{/await}
-{:else}{#if Object.keys(backend.summaries).length}<ContinuousBrowse {view} {laneMode} {startAt} {endAt} bind:expanded={expandedDay}/>{/if}
-{#each refs as ref (ref.id)}{#if !backend.summaries[ref.id]}{#if backend.errors[ref.id]}<p role="alert">{backend.errors[ref.id]} <button onclick={()=>void loadMonth(ref.id).catch(()=>{})}>重试此月</button></p>{:else}<BrowseSkeleton label={"正在加载 "+ref.id+"…"}/>{/if}{/if}{/each}
+{:else}{#if Object.keys(backend.summaries).length}<ContinuousBrowse {view} {laneMode} {startAt} {endAt} bind:expanded={expandedDay} pending={pendingRefs} onretry={retryMonth}/>{:else}{#each pendingRefs as ref (ref.id)}{#if ref.error}<p role="alert">{ref.error} <button onclick={()=>retryMonth(ref.id)}>重试此月</button></p>{:else}<BrowseSkeleton label={"正在加载 "+ref.id+"…"}/>{/if}{/each}{/if}
 {#if revealed<months.length}{#key revealed}<div use:continueHistory class="h-8" aria-label="继续加载历史月份"></div>{/key}{/if}{/if}
 {/if}
 {#if searchOpen}{#await import('$lib/components/SearchPanel.svelte') then module}<module.default bind:open={searchOpen}/>{/await}{/if}

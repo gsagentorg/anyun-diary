@@ -21,7 +21,7 @@ DEPLOY_TARGET=capacitor npm run build
 
 上海时区每月 **7 日 00:00** 划分左闭右开业务月；跨界音频归开始所在月，不切割。`monthId` 是边界起始月的 YYYY-MM。manifest 保留全部历史月份及可用性；每月 JSON 包含该月音频与完整歌词，当前空月合法。
 
-`MAX_QUERY_MONTHS` 在运行查询与发布保留共用：2 表示当前月和紧邻上月，空月也占位，不是最近两个非空月；0 表示不限。范围越界明确失败，不静默截断。滚动自然月日期短月 clamp，不额外加载第三个边界块。
+`MAX_QUERY_MONTHS` 在运行查询与发布保留共用：2 表示当前月和紧邻上月，空月也占位，不是最近两个非空月；0 表示不限。时间范围查询（播放列表 from/to）只取与已发布月份及该窗口的交集：越界部分视为无数据，完全不相交返回空结果而非报错；仅有起点不早于终点的畸形范围被拒绝。单月接口请求窗口外的月份仍返回 404。滚动自然月日期短月 clamp，不额外加载第三个边界块。
 
 同一 manifest/month/range/resolve 供应层使用修订缓存及请求去重。首页只启动当前月；历史按需加载。搜索走服务端逐月 NDJSON，关闭或更换查询真正取消请求，已完成结果可保留并显示 X/Y 进度。
 
@@ -89,7 +89,7 @@ SvelteKit 2（Svelte 5 runes）+ Vite 7 + Tailwind CSS 4 + lucide-svelte；支�
 
 ## iOS App（Capacitor）
 
-静态网页壳不携带服务端：先 DEPLOY_TARGET=capacitor npm run build，再 npx cap sync ios。
+静态网页壳不携带服务端：运行 `npm run ios:sync`（等价于 `DEPLOY_TARGET=capacitor npm run build && npx cap sync ios && npx cap open ios`）。
 
 - 现代 iOS WebKit 可解码 Opus；原生 AVPlayer 接入与真机验收参考 [iOS 原生播放器验收](docs/ios-opus-test.md)，历史验收不等于本轮验证。
 - 首次填写 HTTPS 后端基础地址，保存在 localStorage。App 使用后端 /api/catalog、/api/month/[id]、/api/search 与 /api/audio/ 路由，不请求静态壳自身的数据端点。后端设置可切换并重新加载。
@@ -126,6 +126,7 @@ systemctl --user status anyun-diary-frpc.service   # frpc（独立配置/凭据�
 
 ### 头像与 App 图标（运行时抓取，不进构建产物）
 
-品牌图不是静态资源：源文件在 `assets/brand/`（`avatar.png` 必须 **1024×1024、无透明通道的 RGB PNG**），页面按运行时基址取图——`PUBLIC_BRAND_BASE` > 数据后端同源 `/brand/` > 同源 `/brand/`；同源 `/brand/<file>` 端点从存储 `brand/` 前缀读字节。加载失败重试一次后降级为占位。
-用 `npm run brand:publish` 把品牌图发布到当前环境存储；`static/` 与构建产物里没有品牌图。详见 [品牌图](docs/brand-assets.md)。
-`npm run build` 仍会先验证 `assets/brand/avatar.png` 并复制到 iOS AppIcon；也可运行 `npm run icons` 立即同步。
+品牌图不是静态资源：默认由 `/api/live` 返回直播间的权威封面/主播头像 URL，页面 `<img>` 直连（`referrerpolicy="no-referrer"`，绕开图片 CDN 的 Referer 防盗链）；接口不可用时才回落到 `PUBLIC_BRAND_BASE` > 数据后端同源 `/brand/` > 同源 `/brand/`。`assets/brand/` 只保留 `cover.jpg` 作为兜底输入；头像主图不入库。加载失败重试一次后降级为占位。
+Web 的 `PUBLIC_BRAND_BASE` 是运行时环境变量；Capacitor 静态包里它被构建期内联，App 内实际跟随用户配置的数据后端（`<backend>/brand/`），配置后端后无需重装即可换图。
+`npm run brand:publish` 只用于兜底副本；`static/` 与构建产物里没有品牌图。跨源回归用 `npm run test:brand:cors`（需 Chromium + `ws`）。详见 [品牌图](docs/brand-assets.md)。
+iOS AppIcon 是 bundle 内容，不能在运行时替换；`npm run icons` 会抓权威主播头像原图，用 sharp 归一为 1024×1024 RGB PNG 存到 gitignore 的 `.cache/brand/avatar.png`，再同步到 `ios/.../AppIcon-512@2x.png`（B 站源图常为 512，CDN 不会放大，故本地缩放）。缓存有效时不联网，`BRAND_ICON_REFRESH=1` 才强制刷新；Web 构建不跑图标，`DEPLOY_TARGET=capacitor` 的构建会自动抓取/复用缓存生成 AppIcon（也可显式 `npm run icons`）。

@@ -63,10 +63,10 @@ try {
   Promise.resolve(handler(req, res)).catch(e => { serverErrors.push(e.message); if (!res.headersSent) res.writeHead(500); res.end(); });
  }));
  browser = await chromium.launch({ executablePath: CHROMIUM_PATH, headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
- async function setup() {
+ async function setup(viewport = { width: 1920, height: 1080 }) {
   // SW is blocked in this suite so every network request obeys the two-origin allowlist.
   // Actual SW cold-shell coverage belongs to test-offline-app-browser.mjs.
-  const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, serviceWorkers: 'block', timezoneId: 'Asia/Shanghai' });
+  const context = await browser.newContext({ viewport, serviceWorkers: 'block', timezoneId: 'Asia/Shanghai' });
   contexts.push(context);
   await context.route('**/*', route => {
    const url = route.request().url();
@@ -427,6 +427,129 @@ try {
   assert.match(await rows.nth(1).innerText(), /未完整缓存 · 联网后可重试/);
   assert.equal(await rows.nth(1).evaluate(el => el.classList.contains('offline-missing')), true);
   return { alpha: 'cached', beta: 'missing' };
+ });
+ await check('wide-narrow-player-control-parity', async () => {
+  const wide = await setup({ width: 1280, height: 800 });
+  const narrow = await setup({ width: 390, height: 844 });
+  await begin(wide.page); await begin(narrow.page);
+  // Wide bar keeps all entries flat; narrow folds every entry into the More menu.
+  assert.equal(await wide.page.getByRole('button', { name: '更多功能', exact: true }).count(), 0, 'wide bar must not fold');
+  await narrow.page.getByRole('button', { name: '更多功能', exact: true }).click();
+  const expected = [
+   ['mode', '播放模式：顺序播放'], ['rate', '播放倍速'], ['sleep', '睡眠定时器'],
+   ['queue', '播放队列'], ['dedup', '同名不同词算重复'], ['skip', '随机避开同名'],
+  ];
+  const narrowSplit = await narrow.page.locator('[data-player-entry]').evaluateAll((els) => {
+   const visible = els.filter((el) => el.getClientRects().length > 0);
+   return {
+    bar: visible.filter((el) => !el.closest('.absolute.bottom-full')).map((el) => el.getAttribute('data-player-entry')),
+    menu: visible.filter((el) => !!el.closest('.absolute.bottom-full')).map((el) => el.getAttribute('data-player-entry')),
+   };
+  });
+  assert.ok(narrowSplit.menu.length > 0, 'narrow keeps at least the least-priority entries in the More menu');
+  assert.deepEqual(narrowSplit.bar.concat(narrowSplit.menu), expected.map(([key]) => key), 'bar entries are a priority prefix and menu entries the folded suffix');
+  assert.deepEqual(narrowSplit.menu, expected.slice(narrowSplit.bar.length).map(([key]) => key));
+  const collect = (page) => page.locator('[data-player-entry]').evaluateAll((els) => els
+   .filter((el) => el.getClientRects().length > 0)
+   .map((el) => ({
+    key: el.getAttribute('data-player-entry'),
+    name: el.getAttribute('aria-label'),
+    pressed: el.getAttribute('aria-pressed'),
+    expanded: el.getAttribute('aria-expanded'),
+   })));
+  const wideEntries = await collect(wide.page), narrowEntries = await collect(narrow.page);
+  assert.deepEqual(narrowEntries, wideEntries, 'wide bar and narrow menu must expose identical entries in the same order');
+  assert.deepEqual(wideEntries.map((entry) => [entry.key, entry.name]), expected);
+  assert.deepEqual(wideEntries.map((entry) => entry.pressed), [null, null, null, 'false', 'true', 'true']);
+  assert.deepEqual(wideEntries.map((entry) => entry.expanded), [null, 'false', 'false', null, null, null]);
+  // One tri-state control cycles the same way in both layouts; no legacy two-toggle controls remain.
+  for (const page of [wide.page, narrow.page]) {
+   const states = ['顺序播放', '随机播放', '单曲循环', '顺序播放'];
+   for (let i = 0; i < states.length - 1; i++) {
+    await page.locator('[data-player-entry="mode"]').click();
+    assert.equal(await page.locator('[data-player-entry="mode"]').getAttribute('aria-label'), '播放模式：' + states[i + 1]);
+   }
+   assert.equal(await page.getByRole('button', { name: '随机播放', exact: true }).count(), 0, 'no standalone random toggle');
+   assert.equal(await page.getByRole('button', { name: '循环播放', exact: true }).count(), 0, 'no standalone loop toggle');
+  }
+  // Boolean entries use the same fixed accessible name and aria-pressed state in both layouts.
+  for (const page of [wide.page, narrow.page]) {
+   const more = page.getByRole('button', { name: '更多功能', exact: true });
+   if (await more.count() && await more.getAttribute('aria-expanded') !== 'true') await more.click();
+   for (const [key, name] of [['dedup', '同名不同词算重复'], ['skip', '随机避开同名']]) {
+    const entry = page.locator('[data-player-entry="' + key + '"]');
+    assert.equal(await page.getByRole('button', { name, exact: true }).count(), 1, key + ' accessible name must match its bar/menu entry');
+    assert.equal(await entry.getAttribute('aria-pressed'), 'true');
+    await entry.click();
+    assert.equal(await entry.getAttribute('aria-pressed'), 'false');
+    await entry.click();
+    assert.equal(await entry.getAttribute('aria-pressed'), 'true');
+   }
+  }
+  async function openPanel(page, key) {
+   const entry = page.locator('[data-player-entry="' + key + '"]');
+   await entry.click();
+   const panel = page.locator('[data-player-panel="' + key + '"]');
+   await panel.waitFor({ state: 'visible' });
+   const signature = await panel.evaluate((el) => ({
+    inputs: [...el.querySelectorAll('input')].map((i) => ({ type: i.type, label: i.getAttribute('aria-label'), value: i.value })),
+    selects: [...el.querySelectorAll('select')].map((s) => [...s.options].map((o) => o.textContent.trim())),
+    buttons: [...el.querySelectorAll('button')].map((b) => (b.textContent || '').replace(/\s+/g, ' ').trim() || b.getAttribute('aria-label')),
+    text: (el.innerText || '').replace(/\s+/g, ' ').trim(),
+   }));
+   await entry.click();
+   await panel.waitFor({ state: 'detached' });
+   return signature;
+  }
+  const wideRate = await openPanel(wide.page, 'rate'), narrowRate = await openPanel(narrow.page, 'rate');
+  assert.deepEqual(narrowRate, wideRate, 'rate panel controls must match across layouts');
+  assert.ok(wideRate.inputs.some((i) => i.label === '播放倍速滑杆'));
+  assert.ok(wideRate.inputs.some((i) => i.label === '倍速数值'));
+  assert.deepEqual(wideRate.buttons, ['0.5x', '1x', '1.5x', '2x', '3x', '重置 1x']);
+  const wideSleep = await openPanel(wide.page, 'sleep'), narrowSleep = await openPanel(narrow.page, 'sleep');
+  assert.deepEqual(narrowSleep, wideSleep, 'sleep panel controls must match across layouts');
+  assert.ok(wideSleep.selects[0]?.includes('柔和渐隐（推荐）'));
+  assert.deepEqual(wideSleep.buttons.slice(0, 6), ['15分', '25分', '40分', '55分', '70分', '90分']);
+  // Queue entry opens the same dialog; both expose aria-pressed=false before opening.
+  for (const page of [wide.page, narrow.page]) {
+   const entry = page.locator('[data-player-entry="queue"]');
+   assert.equal(await entry.getAttribute('aria-pressed'), 'false');
+   await entry.click();
+   const dialog = page.getByRole('dialog', { name: '播放队列', exact: true });
+   await dialog.waitFor({ state: 'visible' });
+   await dialog.locator('button[aria-label="关闭"]').click();
+   await dialog.waitFor({ state: 'hidden' });
+  }
+  assert.deepEqual(wide.errors, []); assert.deepEqual(narrow.errors, []);
+  return { entries: wideEntries.map((entry) => entry.key), rateControls: wideRate.buttons.length + wideRate.inputs.length, sleepControls: wideSleep.buttons.length + wideSleep.inputs.length + wideSleep.selects.length, modeOrder: ['顺序播放', '随机播放', '单曲循环'] };
+ });
+ await check('progressive-fold-priority', async () => {
+  const { page, errors } = await setup({ width: 520, height: 844 });
+  await begin(page);
+  const order = ['mode', 'rate', 'sleep', 'queue', 'dedup', 'skip'];
+  const states = [];
+  for (let width = 520; width >= 270; width -= 2) {
+   await page.setViewportSize({ width, height: 844 });
+   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+   const bar = await page.evaluate(() => [...document.querySelectorAll('[data-player-entry]')]
+    .filter((el) => el.getClientRects().length > 0 && !el.closest('.absolute.bottom-full'))
+    .map((el) => el.getAttribute('data-player-entry')));
+   assert.deepEqual(bar, order.slice(0, bar.length), 'bar must keep the highest-priority prefix at width ' + width);
+   states.push({ width, bar });
+  }
+  const lengths = [...new Set(states.map((state) => state.bar.length))];
+  assert.ok(lengths.includes(6) && lengths.includes(0), 'must progress from flat to fully folded: ' + JSON.stringify(lengths));
+  assert.ok(lengths.length >= 5, 'must expose intermediate one-by-one fold stages: ' + JSON.stringify(lengths));
+  let previous = states[0].bar.length;
+  let maxDrop = 0;
+  for (const state of states.slice(1)) {
+   assert.ok(state.bar.length <= previous, 'bar can only shrink as width narrows');
+   maxDrop = Math.max(maxDrop, previous - state.bar.length);
+   previous = state.bar.length;
+  }
+  assert.ok(maxDrop <= 2, 'only the first fold may drop two slots because the More button takes one slot; later folds are one at a time');
+  assert.deepEqual(errors, []);
+  return { stages: lengths, transitions: states.filter((state, index) => index === 0 || state.bar.length !== states[index - 1].bar.length).map((state) => ({ width: state.width, visible: state.bar.length })) };
  });
  assert.deepEqual(serverErrors, []);
 } finally {

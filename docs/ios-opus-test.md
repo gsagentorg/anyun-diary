@@ -5,13 +5,12 @@
 ## 构建
 
 ```sh
-npm ci
-DEPLOY_TARGET=capacitor npm run build
-npx cap sync ios
-npx cap open ios
+nvm use 22 && npm ci && npm run ios:sync
 ```
 
-必须在 Xcode 重新运行到 iPhone，网页刷新或 cap sync 不会更新 Swift 程序。
+`ios:sync` 等价于 `DEPLOY_TARGET=capacitor npm run build && npx cap sync ios && npx cap open ios`。
+
+必须在 Xcode 重新运行到 iPhone，网页刷新或 `ios:sync` 不会更新 Swift 程序。
 
 ## 已接入
 

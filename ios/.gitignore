@@ -1,13 +1,23 @@
+# macOS
+.DS_Store
+
+# Xcode 用户数据与编译缓存
+xcuserdata
+DerivedData
+
+# Capacitor / CocoaPods 模板路径
 App/build
 App/Pods
 App/output
+
+# ios:sync / build 生成物
 App/App/public
-DerivedData
-xcuserdata
-
-# Cordova plugins for Capacitor
-capacitor-cordova-ios-plugins
-
-# Generated Config files
 App/App/capacitor.config.json
 App/App/config.xml
+capacitor-cordova-ios-plugins
+App/CapApp-SPM/Package.swift
+App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
+
+# Xcode 生成
+App/App.xcodeproj/project.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist
+App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved

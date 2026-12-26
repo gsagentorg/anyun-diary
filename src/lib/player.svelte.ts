@@ -16,7 +16,7 @@ export function setPlayerCatalog(audios: DiaryAudio[]) {
 import { trackKeyOf, pickShuffleIndex, shuffleAvoidIdx, peekShuffleNext, peekShufflePrev } from './playlist-core';
 import { hasLyrics, lyricsFingerprint, lyricDisplayIndexAt, sameTimeGroupBounds } from './lyrics';
 import { SleepAudio } from './sleep-audio';
-import { DEFAULT_SLEEP_CUSTOM, SLEEP_CUSTOM_VERSION, parseSleepCustom, sleepCustomSnapshot, validateSleepCustom, type SleepCustomParameters, isSleepMode, MIN_SLEEP_SECONDS, sleepSeekLimit, type SleepMode } from './sleep-curves';
+import { DEFAULT_SLEEP_CUSTOM, SLEEP_CUSTOM_VERSION, parseSleepCustom, sleepCustomSnapshot, validateSleepCustom, type SleepCustomParameters, isSleepMode, type SleepMode } from './sleep-curves';
 import { nextPlayMode, isPlayMode, type PlayMode } from './play-mode';
 
 export type { Track };
@@ -74,11 +74,18 @@ function applyNativeState(state: NativeState) {
     else if (player.mode === 'random') player.mode = 'sequential';
     player.playbackRate = state.rate; player.playing = state.playing; player.loading = state.loading;
     player.error = state.error;
-    nativeSleepRevision = state.sleepRevision ?? '';
-    sleep.until = state.sleepUntil; sleep.started = state.sleepStarted; sleep.afterTrack = state.afterTrack;
-    if (isSleepMode(state.sleepMode)) sleep.mode = state.sleepMode;
-    sleep.activeCustom = state.sleepCustomVersion === SLEEP_CUSTOM_VERSION ? sleepCustomSnapshot(state.sleepCustom) : { ...DEFAULT_SLEEP_CUSTOM };
-    sleep.fired = state.sleepFired;
+    // 只有原生回声的 revision 与最近一次下发（syncNativeSleep）一致，快照里的睡眠时间轴
+    // 才代表当前意图；旧 revision 的进度事件会把刚拖动好的 until/started 覆盖回旧值
+    // （外部表现：拖动中倒计时在旧值/新值之间跳、松手回弹）。空 revision = 启动时尚未下发，
+    // 采纳原生恢复的快照。
+    const sleepRevision = state.sleepRevision ?? '';
+    if (!nativeSleepRevision || sleepRevision === nativeSleepRevision) {
+      nativeSleepRevision = sleepRevision;
+      sleep.until = state.sleepUntil; sleep.started = state.sleepStarted; sleep.afterTrack = state.afterTrack;
+      if (isSleepMode(state.sleepMode)) sleep.mode = state.sleepMode;
+      sleep.activeCustom = state.sleepCustomVersion === SLEEP_CUSTOM_VERSION ? sleepCustomSnapshot(state.sleepCustom) : { ...DEFAULT_SLEEP_CUSTOM };
+      sleep.fired = state.sleepFired;
+    }
     if (sleep.until != null && sleep.started != null) {
       sleep.plannedSeconds ||= Math.ceil((sleep.until - sleep.started) / 1000);
       sleep.remaining = Math.max(0, Math.ceil((sleep.until - Date.now()) / 1000));
@@ -1062,7 +1069,7 @@ export function startSleep(minutes: number | null, afterTrack = false) {
 export function adjustSleepEnd(remainingSeconds: number) {
   if (sleep.until == null || sleep.started == null) return;
   if (!Number.isFinite(remainingSeconds)) return;
-  const seconds = Math.max(MIN_SLEEP_SECONDS, Math.round(remainingSeconds));
+  const seconds = Math.max(0, Math.round(remainingSeconds));
   const now = Date.now();
   sleep.fired = false;
   sleep.until = now + seconds * 1000;
@@ -1072,12 +1079,13 @@ export function adjustSleepEnd(remainingSeconds: number) {
 }
 
 /** Seek the curve phase while preserving the selected total duration. */
+/** Seek the curve phase while preserving the selected total duration. */
 export function seekSleepProgress(progress: number) {
   if (sleep.until == null || !Number.isFinite(progress)) return;
   const duration = sleep.plannedSeconds * 1000;
   if (!(duration > 0)) return;
-  // 拖动最多只能到剩 1 分钟：手一滑不应该直接把整晚的音乐停掉。
-  const t = Math.max(0, Math.min(sleepSeekLimit(sleep.plannedSeconds), progress));
+  // 不设下限：拖到最右端就是让定时器自然到期（拖动中不提交，见 Player 的 commitSleepDrag）。
+  const t = Math.max(0, Math.min(1, progress));
   const now = Date.now();
   sleep.started = now - t * duration;
   sleep.until = sleep.started + duration;

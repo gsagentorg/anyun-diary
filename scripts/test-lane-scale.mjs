@@ -1,4 +1,4 @@
-import { buildLaneScale, lstarForRange, grayLStar, lstarToRgb, layoutSongs } from '../src/lib/lane-scale.ts';
+import { buildLaneScale, clipStrips, lstarForRange, grayLStar, lstarToRgb, layoutSongs } from '../src/lib/lane-scale.ts';
 
 let pass = 0;
 let total = 0;
@@ -194,6 +194,55 @@ ck(
   rCramped.every((r, i) => i === 0 || rCramped[i - 1].left + rCramped[i - 1].width + 1 <= r.left),
   JSON.stringify(rCramped),
 );
+
+// ---------- 用例 7：空白压缩条按卡片矩形裁剪（issue #10：渲染边界绝不相交） ----------
+const seg = (kind, x0, x1) => ({ kind, x0, x1, t0: x0, t1: x1, minutes: 0, width: x1 - x0, c: 2 });
+{
+  // 卡片被 minW 撑宽，压进后面的空白段 [40,120]：压缩条只能留在 [60,120]
+  const segs = [seg('song', 0, 40), seg('blank', 40, 120)];
+  const cards = [{ left: 0, width: 60 }];
+  const p = clipStrips(segs, cards);
+  ck('case7a 裁剪后只剩一格', p.length === 1, JSON.stringify(p.map((x) => [x.x0, x.x1])));
+  ck('case7a 边界 = 卡片右缘', p[0] && p[0].x0 === 60 && p[0].x1 === 120, JSON.stringify(p.map((x) => [x.x0, x.x1])));
+  ck('case7a 保留原 seg 引用', p[0] && p[0].seg === segs[1], p[0] ? p[0].seg.kind : 'none');
+}
+{
+  // 卡片横跨整段空白：压缩条整段消失，不渲染任何碎片
+  const segs = [seg('song', 0, 10), seg('blank', 10, 40), seg('song', 40, 50)];
+  const cards = [{ left: 0, width: 50 }];
+  ck('case7b 全被卡片覆盖则不渲染', clipStrips(segs, cards).length === 0, JSON.stringify(clipStrips(segs, cards)));
+}
+{
+  // 卡片在空白段中间：两侧都留碎片
+  const segs = [seg('blank', 0, 100)];
+  const cards = [{ left: 40, width: 20 }];
+  const p = clipStrips(segs, cards);
+  ck('case7b2 左右两碎片', p.length === 2 && p[0].x0 === 0 && p[0].x1 === 40 && p[1].x0 === 60 && p[1].x1 === 100, JSON.stringify(p.map((x) => [x.x0, x.x1])));
+}
+{
+  // <2px 碎片丢弃；非 blank 段从不产出压缩条
+  const segs = [seg('song', 0, 10), seg('blank', 10, 11.5), seg('micro', 11.5, 30), seg('blank', 30, 40)];
+  const p = clipStrips(segs, [{ left: 0, width: 10 }]);
+  ck('case7c 丢弃 <2px 碎片', p.length === 1 && p[0].x0 === 30, JSON.stringify(p.map((x) => [x.x0, x.x1])));
+  ck('case7c 不产出 micro 条', p.every((x) => x.seg.kind === 'blank'), p.map((x) => x.seg.kind).join(','));
+}
+{
+  // 与 layoutSongs 联合：窄屏密集卡被撑宽后，条纹与卡片矩形零相交
+  const spans = Array.from({ length: 6 }, (_, i) => ({ x0: i * 20, x1: i * 20 + 8 }));
+  const lane = buildLaneScale(
+    spans.map((s) => ({ start: s.x0, end: s.x1 })),
+    160, 0, 86400,
+  );
+  if (lane) {
+    const rects = layoutSongs(spans, 12, 1);
+    const pieces = clipStrips(lane.segs, rects);
+    const hit = pieces.some((p) => rects.some((r) => p.x0 < r.left + r.width && p.x1 > r.left));
+    ck('case7d 裁剪后与卡片零相交', pieces.length > 0 && !hit, `${pieces.length} 片 / ${rects.length} 卡`);
+  } else {
+    ck('case7d 裁剪后与卡片零相交', false, 'buildLaneScale 返回 null');
+  }
+}
+
 
 ck('lstarForRange cMin→88', lstarForRange(2, 2, 8) === 88, lstarForRange(2, 2, 8));
 ck('lstarForRange cMax→45', lstarForRange(8, 2, 8) === 45, lstarForRange(8, 2, 8));

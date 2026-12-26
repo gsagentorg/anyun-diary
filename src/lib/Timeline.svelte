@@ -12,7 +12,7 @@
   import { fmtDur, dateCard, hueOf, audioUrl } from './types';
   import { shDayStart } from './playlist-core';
   import { player, playAudio, adopt, makeTrack } from './player.svelte.ts';
-  import { buildLaneScale, lstarForRange, lstarToRgb, layoutSongs } from './lane-scale';
+  import { buildLaneScale, clipStrips, lstarForRange, lstarToRgb, layoutSongs } from './lane-scale';
   import { theme } from './theme.svelte.ts';
   const grayL = (c: number) => theme.resolved === 'dark' ? lstarForRange(c, 1, 256, 72, 13) : lstarForRange(c, 1, 256);
   /** 三次贝塞尔缓动（等价 cubic-bezier(0.65,0,0.35,1)）：渐变 alpha 非线性推进 */
@@ -323,21 +323,21 @@
               )
             : []}
           {@const labels = scale ? laneLabels(lane.songs, scale, rects) : []}
+          {@const strips = scale ? clipStrips(scale.segs, rects) : []}
           <div class="relative mb-2 h-12">
             {#if scale}
-              {#each scale.segs as s (s.t0)}
-                {#if s.kind === 'blank' && s.x1 - s.x0 >= 2}
-                  {@const sw = s.x1 - s.x0}
-                  <div
-                    class="absolute top-[34px] h-2.5 -translate-y-1/2 rounded-sm"
-                    style:left={s.x0 + 'px'} style:width={sw + 'px'}
-                    style:background={blankBg(s.c, sw)}
-                    role="img"
-                    aria-label="空白 {fmtDur(s.minutes * 60)}"
-                    onmousemove={(e) => showBlank(e, s)}
-                    onmouseleave={() => (tip = null)}
-                  ></div>
-                {/if}
+              {#each strips as p (p.seg.t0 + ':' + p.x0)}
+                {@const sw = p.x1 - p.x0}
+                <div
+                  class="absolute top-[34px] h-2.5 -translate-y-1/2 rounded-sm"
+                  data-compression-strip
+                  style:left={p.x0 + 'px'} style:width={sw + 'px'}
+                  style:background={blankBg(p.seg.c, sw)}
+                  role="img"
+                  aria-label="空白 {fmtDur(p.seg.minutes * 60)}"
+                  onmousemove={(e) => showBlank(e, p.seg)}
+                  onmouseleave={() => (tip = null)}
+                ></div>
               {/each}
               {#each labels as l (l.key)}
                 <div class="absolute top-0.5 text-2xs whitespace-nowrap opacity-55" style:left={l.x + 'px'}>
@@ -434,16 +434,4 @@
      未知状态不加描边，避免把「没查清」误报成「缺失」；cached 完全不改样式。
      outline 不参与布局，内缩 1px 画在色块内侧。 */
   .offline-missing { opacity: 0.55; outline: 1px dashed var(--color-warning); outline-offset: -1px; }
-  /* 压缩模式卡片自身必须保持不透明：整层 opacity 会让下方时间压缩条透出（issue #10）。
-     卡片的减淡改由覆盖层完成，色块仍是实心，压缩条在卡片下方不可见、卡片之外照常可见。 */
-  [data-track-card].offline-missing { opacity: 1; }
-  [data-track-card].offline-missing::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    background: var(--color-base-100);
-    opacity: 0.45;
-    pointer-events: none;
-  }
 </style>

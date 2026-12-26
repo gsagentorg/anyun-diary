@@ -152,9 +152,9 @@ try {
     ok(looks.unknown.outlineStyle === 'none', spec.name + ': unknown card must not imply unavailable (no outline): ' + JSON.stringify(looks.unknown));
     ok(!looks.cached.className.includes('offline-missing') && !looks.unknown.className.includes('offline-missing'), spec.name + ': only confirmed miss is dimmed');
     if (spec.lane === 'compress') {
-      ok(looks.missing.wash !== 'none', spec.name + ': issue #10 opaque-card wash is still present on the missing card');
-      ok(looks.cached.wash === 'none' && looks.unknown.wash === 'none', spec.name + ': wash only applies to the confirmed miss');
-      ok(looks.missing.opacity === '1', spec.name + ': missing compress card stays opaque (issue #10)');
+      // issue #10 改为布局层面解决：压缩条按卡片矩形裁剪，卡片不再需要不透明底色 + 蒙层遮盖。
+      ok(looks.missing.wash === 'none', spec.name + ': no opaque-card wash — the strip is clipped out of the card instead of painted under it (issue #10)');
+      ok(Number(looks.missing.opacity) <= 0.6, spec.name + ': missing compress card keeps the subdued opacity: ' + looks.missing.opacity);
     } else {
       ok(Number(looks.missing.opacity) <= 0.6, spec.name + ': linear missing block keeps the subdued opacity: ' + looks.missing.opacity);
     }

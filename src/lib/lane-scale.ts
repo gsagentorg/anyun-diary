@@ -195,6 +195,36 @@ export function layoutSongs(
   return out;
 }
 
+export type StripPiece = { seg: Seg; x0: number; x1: number };
+
+/**
+ * 空白压缩条只占卡片（layoutSongs 后的真实渲染矩形）之外的空隙：卡片的渲染边界绝不与压缩条相交（issue #10）。
+ * 窄屏下 layoutSongs 会把窄卡片撑到 minW、越过自己 song 段的 x1 压进空白段，因此必须按卡片矩形裁剪，
+ * 而不是按 seg 边界裁剪。片宽 < minPx 的碎片丢弃，避免渲染出 1px 噪声。
+ */
+export function clipStrips(segs: Seg[], cards: { left: number; width: number }[], minPx = 2): StripPiece[] {
+  const spans = cards
+    .filter((c) => c.width > 0)
+    .map((c) => [c.left, c.left + c.width] as [number, number])
+    .sort((a, b) => a[0] - b[0]);
+  const out: StripPiece[] = [];
+  for (const seg of segs) {
+    if (seg.kind !== 'blank' || !(seg.x1 > seg.x0)) continue;
+    let cursor = seg.x0;
+    const pieces: [number, number][] = [];
+    for (const [a, b] of spans) {
+      if (b <= cursor) continue;
+      if (a >= seg.x1) break;
+      if (a > cursor) pieces.push([cursor, Math.min(a, seg.x1)]);
+      cursor = Math.max(cursor, b);
+      if (cursor >= seg.x1) break;
+    }
+    if (cursor < seg.x1) pieces.push([cursor, seg.x1]);
+    for (const [a, b] of pieces) if (b - a >= minPx) out.push({ seg, x0: a, x1: b });
+  }
+  return out;
+}
+
 /** 压缩倍数 c → 灰度 L*（light 越亮、dark 越暗），clamp 到可读区间 */
 export function grayLStar(c: number, dark = false): number {
   const k = Math.log2(Math.max(c, 1));

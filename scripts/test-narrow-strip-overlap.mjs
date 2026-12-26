@@ -1,7 +1,9 @@
-/** Issue #10: at a narrow viewport the time-compression strip must not show through an
- * unavailable track card. Synthetic data, offline, Chromium only; no live APIs.
- * Evidence is pixel-based: the same column is sampled with the cards visible and hidden,
- * so "strip visible outside the card" and "strip hidden beneath the card" are both measured. */
+/** Issue #10: on a narrow viewport the time-compression strip must only occupy the gaps
+ * left over by the track cards — its rendered bounds must never intersect a card, and it must
+ * stay visibly painted wherever no card covers it. Synthetic data, offline, Chromium only; no live APIs.
+ * Evidence is geometry (card/strip rect intersection) plus pixels (strip column sampled with the
+ * cards painted and again with every card hidden, so "visible outside" and "no dependency on
+ * card paint" are both measured). */
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { monthBounds, monthIdAt } from '../src/lib/month.js';
@@ -91,7 +93,7 @@ try {
     const rect = el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
     return {
       cards: [...document.querySelectorAll('[data-track-card]')].map(el => ({ ...rect(el), dimmed: el.closest('[data-offline-availability]')?.dataset.offlineAvailability === 'missing' })),
-      strips: [...document.querySelectorAll('[role="img"][aria-label^="空白"]')].map(rect),
+      strips: [...document.querySelectorAll('[data-compression-strip]')].map(rect),
       viewport: { w: innerWidth, h: innerHeight },
     };
   });
@@ -116,47 +118,79 @@ try {
     const A = await decode(a), B = await decode(b);
     const px = (img, x, y) => { const i = (Math.round(y) * img.width + Math.round(x)) * 4; return [img.data[i], img.data[i + 1], img.data[i + 2]]; };
     const delta = (p, q) => Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1]), Math.abs(p[2] - q[2]));
-    const inCard = (x, pad = 0) => geometry.cards.some(c => x >= c.x - pad && x <= c.x + c.w + pad);
-    let covered = null, uncovered = null;
+
+    // 几何：压缩条与卡片渲染矩形不得相交（带 0 容差）
+    const intersects = [];
     for (const s of geometry.strips) {
-      const bandY = s.y + s.h / 2;
-      for (let x = Math.ceil(s.x) + 2; x <= Math.floor(s.x + s.w) - 2; x++) {
-        if (x < 2 || x > A.width - 2) continue;
-        // 3px inset keeps corner rounding and edge antialiasing out of the samples.
-        const card = geometry.cards.find(c => x >= c.x + 3 && x <= c.x + c.w - 3);
-        const refY = card ? card.y + 3 : s.y - 4; // same card/lane row, above the strip band
-        const strength = delta(px(B, x, bandY), px(B, x, refY));
-        if (!(strength > 0)) continue;
-        const sample = { x, bandY, refY, strength };
-        if (card) {
-          if (!covered || strength > covered.strength) covered = { ...sample, card, uniform: delta(px(A, x, bandY), px(A, x, refY)), hiddenDelta: delta(px(A, x, bandY), px(B, x, bandY)) };
-        } else if (!inCard(x, 2) && (!uncovered || strength > uncovered.strength)) {
-          uncovered = { ...sample, unchanged: delta(px(A, x, bandY), px(B, x, bandY)) };
-        }
+      for (const c of geometry.cards) {
+        const ix = Math.min(s.x + s.w, c.x + c.w) - Math.max(s.x, c.x);
+        const iy = Math.min(s.y + s.h, c.y + c.h) - Math.max(s.y, c.y);
+        if (ix > 0 && iy > 0) intersects.push({ x: s.x, w: s.w, cardX: c.x, cardW: c.w, ix: +ix.toFixed(2), iy: +iy.toFixed(2) });
       }
     }
-    return { covered, uncovered, size: { w: A.width, h: A.height }, scale: A.width / geometry.viewport.w };
+    // 裁剪确实发生过：至少一格压缩条的边界紧贴某张卡片边缘（≤2px）
+    const clipped = geometry.strips.some(s => geometry.cards.some(c => Math.abs(s.x - (c.x + c.w)) <= 2 || Math.abs(c.x - (s.x + s.w)) <= 2));
+
+    // 像素：找一格完全不被卡片覆盖的压缩条列，与同行背景对比
+    let sample = null;
+    for (const s of geometry.strips) {
+      const bandY = s.y + s.h / 2;
+      for (let x = Math.ceil(s.x) + 1; x <= Math.floor(s.x + s.w) - 1; x++) {
+        if (x < 2 || x > A.width - 2) continue;
+        if (geometry.cards.some(c => x >= c.x - 1 && x <= c.x + c.w + 1)) continue;
+        const strength = delta(px(A, x, bandY), px(A, x, s.y - 4));
+        if (!(strength > 0)) continue;
+        const cur = { x, bandY, strength, unchanged: delta(px(A, x, bandY), px(B, x, bandY)) };
+        if (!sample || strength > sample.strength) sample = cur;
+      }
+    }
+    // 卡片与压缩条同时可见时的最大不透明度关系不再依赖卡片覆盖：遮住卡片不得改变任何条纹像素
+    let toggleDelta = 0;
+    for (const s of geometry.strips) {
+      const bandY = s.y + s.h / 2;
+      for (let x = Math.ceil(s.x) + 1; x <= Math.floor(s.x + s.w) - 1; x++) {
+        if (x < 2 || x > A.width - 2) continue;
+        toggleDelta = Math.max(toggleDelta, delta(px(A, x, bandY), px(B, x, bandY)));
+      }
+    }
+    return { intersects, clipped, sample, toggleDelta, strips: geometry.strips.length, size: { w: A.width, h: A.height }, scale: A.width / geometry.viewport.w };
   }, { a: visible, b: hidden, geometry });
 
   assert.equal(verdict.scale, 1, 'pixel sampling assumes deviceScaleFactor 1');
-  assert.ok(verdict.covered, 'fixture must place an unavailable track card over the time-compression strip');
-  assert.equal(verdict.covered.card.dimmed, true, 'the covering card must be the unavailable (dimmed) card');
-  assert.ok(verdict.covered.strength >= 25, 'strip must be genuinely painted beneath the card column: ' + JSON.stringify(verdict.covered));
-  assert.ok(verdict.covered.uniform <= 3, 'strip must not show through the card: sampled card column is not uniform: ' + JSON.stringify(verdict.covered));
-  assert.ok(verdict.covered.hiddenDelta >= 25, 'hiding the card must reveal the strip it occluded: ' + JSON.stringify(verdict.covered));
-  assert.ok(verdict.uncovered, 'strip must also be measured where no card covers it');
-  assert.ok(verdict.uncovered.strength >= 25, 'strip must stay visible outside the card: ' + JSON.stringify(verdict.uncovered));
-  assert.ok(verdict.uncovered.unchanged <= 2, 'card toggling must not change the strip outside the card: ' + JSON.stringify(verdict.uncovered));
+  assert.deepEqual(verdict.intersects, [], 'compression strips must not intersect any track card: ' + JSON.stringify(verdict.intersects.slice(0, 4)));
+  assert.ok(verdict.clipped, 'fixture must exercise clipping: some strip edge must sit flush against a card edge');
+  assert.ok(verdict.sample, 'strip must be measured where no card covers it');
+  assert.ok(verdict.sample.strength >= 25, 'strip must stay visibly painted in the leftover gap: ' + JSON.stringify(verdict.sample));
+  assert.ok(verdict.sample.unchanged <= 2, 'hiding cards must not change strip pixels (no strip under a card): ' + JSON.stringify(verdict.sample));
+  assert.ok(verdict.toggleDelta <= 2, 'card visibility must not alter any strip pixel: ' + verdict.toggleDelta);
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(serverErrors, []);
   assert.deepEqual(blocked, []);
   console.log('narrow strip overlap:', JSON.stringify({
-    viewport: geometry.viewport, cards: geometry.cards.length, strips: geometry.strips.length,
-    covered: { x: verdict.covered.x, strength: verdict.covered.strength, uniform: verdict.covered.uniform, hiddenDelta: verdict.covered.hiddenDelta },
-    uncovered: { x: verdict.uncovered.x, strength: verdict.uncovered.strength, unchanged: verdict.uncovered.unchanged },
+    viewport: geometry.viewport, cards: geometry.cards.length, strips: verdict.strips,
+    clipped: verdict.clipped, intersects: verdict.intersects.length,
+    sample: verdict.sample && { x: verdict.sample.x, strength: verdict.sample.strength, unchanged: verdict.sample.unchanged },
+    toggleDelta: verdict.toggleDelta,
     engine: 'Chromium; not iOS',
   }));
-  console.log('narrow-strip-overlap: 15 checks passed (synthetic data, offline, pixel evidence)');
+  // 宽屏（owner 在 1280×800 上量到 0 相交）：同一页重排后仍须零相交。
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(250);
+  const wide = await page.evaluate(() => {
+    const rect = el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
+    const cards = [...document.querySelectorAll('[data-track-card]')].map(rect);
+    const strips = [...document.querySelectorAll('[data-compression-strip]')].map(rect);
+    const hits = [];
+    for (const s of strips) for (const c of cards) {
+      const ix = Math.min(s.x + s.w, c.x + c.w) - Math.max(s.x, c.x);
+      const iy = Math.min(s.y + s.h, c.y + c.h) - Math.max(s.y, c.y);
+      if (ix > 0 && iy > 0) hits.push({ x: s.x, w: s.w });
+    }
+    return { cards: cards.length, strips: strips.length, hits: hits.length };
+  });
+  assert.ok(wide.cards > 1 && wide.strips > 0, 'wide viewport must still render cards and strips: ' + JSON.stringify(wide));
+  assert.equal(wide.hits, 0, 'wide viewport must have zero card/strip intersections: ' + JSON.stringify(wide));
+  console.log('narrow-strip-overlap: passed at 390 and 1280 (synthetic data, offline, geometry + pixel evidence)');
 } finally {
   for (const context of contexts) await context.close().catch(() => {});
   if (browser) await browser.close();

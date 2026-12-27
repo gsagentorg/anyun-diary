@@ -13,8 +13,9 @@ export function setPlayerCatalog(audios: DiaryAudio[]) {
   if (nativeAudio) void nativeAudio.refresh().catch(() => {});
   if (typeof window !== 'undefined') initSession();
 }
-import { trackKeyOf, pickShuffleIndex, shuffleAvoidIdx, peekShuffleNext } from './playlist-core';
-import { hasLyrics, lyricsFingerprint, lyricDisplayIndexAt, sameTimeGroupBounds } from './lyrics';
+import { pickShuffleIndex, peekShuffleNext } from './playlist-core';
+import { hasLyrics, lyricDisplayIndexAt, sameTimeGroupBounds } from './lyrics';
+import { isSameTitleMode, nextSameTitleMode, sameTitleModeFromLegacy, sameTitleTrackKey, type SameTitleMode } from './same-title-mode';
 import { SleepAudio } from './sleep-audio';
 import { DEFAULT_SLEEP_CUSTOM, SLEEP_CUSTOM_VERSION, parseSleepCustom, sleepCustomSnapshot, validateSleepCustom, type SleepCustomParameters, isSleepMode, MIN_SLEEP_SECONDS, sleepSeekLimit, type SleepMode } from './sleep-curves';
 import { nextPlayMode, isPlayMode, type PlayMode } from './play-mode';
@@ -32,7 +33,7 @@ let nativeSleepRevision = '';
 function nativeConfig() {
   return {
     queue: player.playlist.map(t => ({ id: t.nativeQueueId ?? t.queueEntryId, audio: JSON.parse(JSON.stringify(t.audio)), url: audioUrl(t.audio.opus), title: t.audio.title || '（未识别）', key: trackKey(t), lyrics: t.audio.lyrics ?? [], clipDuration: (t.audio.duration ?? 0), album: typeof t.audio.startAt === 'number' && Number.isFinite(t.audio.startAt) ? `安允日记 · ${dateCard(t.audio.startAt).md}` : '安允日记' })),
-    pos: player.track ? player.pos : -1, shuffle: player.mode === 'random', skipSame: player.shuffleSkipSameTitle,
+    pos: player.track ? player.pos : -1, shuffle: player.mode === 'random', skipSame: false, // 同名处理由曲目 key 表达，关闭旧版额外标题回避
     repeatOne: player.mode === 'repeat-one',
     history: [...player.history], redo: [...player.shuffleRedo], played: [...player.playedTitles], rate: player.playbackRate,
     sleepRevision: nativeSleepRevision, sleepUntil: sleep.until, sleepStarted: sleep.started, sleepMode: sleep.mode, sleepCustom: { ...sleep.activeCustom }, sleepCustomVersion: SLEEP_CUSTOM_VERSION, afterTrack: sleep.afterTrack,
@@ -67,7 +68,7 @@ function applyNativeState(state: NativeState) {
       player.playlist = tracks; player.pos = state.pos; player.track = tracks[state.pos] ?? null;
     }
     player.history = state.history; player.shuffleRedo = state.redo; player.playedTitles = state.played;
-    player.shuffle = state.shuffle; player.shuffleSkipSameTitle = state.skipSame;
+    player.shuffle = state.shuffle;
     // Native owns its persisted mode; older bridges without repeatOne keep the prior non-random mode.
     if (state.shuffle) player.mode = 'random';
     else if (typeof state.repeatOne === 'boolean') player.mode = state.repeatOne ? 'repeat-one' : 'sequential';
@@ -108,8 +109,7 @@ export const player = $state<{
   playedTitles: string[]; // 已播曲目的「曲目标识」（同名歌曲视为同一首，随机不再抽）
   queueOpen: boolean; // 播放队列叠层开关
   playbackRate: number; // 播放倍速（clamp 到 [0.01, 8]）
-  dedupByName: boolean; // 随机去重：同名不同词是否算重复（true=同名即同曲，不重抽）
-  shuffleSkipSameTitle: boolean; // 随机抽歌时是否回避与已播曲目同名的歌（独立于上面的身份判定）
+  sameTitleMode: SameTitleMode; // 随机播放同名处理：同名只算一首 / 同名且同词只算一首 / 每首独立
   shuffleRedo: number[]; // 随机模式「下一曲」回退栈：上一曲压入当前曲，下一曲优先弹回（先入后出）
   sessionRestored: boolean; // 本次加载是否从本地快照恢复了播放队列
   lyricsOpen: boolean; // 歌词面板开关
@@ -126,8 +126,7 @@ export const player = $state<{
   playedTitles: [],
   queueOpen: false,
   playbackRate: 1,
-  dedupByName: true,
-  shuffleSkipSameTitle: true,
+  sameTitleMode: 'title',
   shuffleRedo: [],
   sessionRestored: false,
   lyricsOpen: false,
@@ -167,29 +166,41 @@ export function initRate() {
   }
 }
 
-const DEDUP_KEY = 'anyun-dedup';
+const SAME_MODE_KEY = 'anyun-shuffle-same-mode';
+const LEGACY_DEDUP_KEY = 'anyun-dedup';
+const LEGACY_SKIP_KEY = 'anyun-shuffle-skip-same';
 
-/** 从 localStorage 恢复「同名不同词算重复」开关（缺省/非法值一律 true）；仅浏览器环境调用 */
-export function initDedup() {
+/** 从 localStorage 恢复同名处理三态；旧版两个布尔开关按兼容映射迁移。 */
+export function initSameTitleMode() {
   if (typeof window === 'undefined') return;
   try {
-    const raw = window.localStorage.getItem(DEDUP_KEY);
-    if (raw === '0' || raw === 'false') player.dedupByName = false;
-    else if (raw === '1' || raw === 'true') player.dedupByName = true;
-    const rawSkip = window.localStorage.getItem(SKIP_SAME_KEY);
-    if (rawSkip === '0' || rawSkip === 'false') player.shuffleSkipSameTitle = false;
-    else if (rawSkip === '1' || rawSkip === 'true') player.shuffleSkipSameTitle = true;
+    const raw = window.localStorage.getItem(SAME_MODE_KEY);
+    if (isSameTitleMode(raw)) {
+      player.sameTitleMode = raw;
+      return;
+    }
+    const rawDedup = window.localStorage.getItem(LEGACY_DEDUP_KEY);
+    const rawSkip = window.localStorage.getItem(LEGACY_SKIP_KEY);
+    if (rawDedup != null || rawSkip != null) {
+      const migrated = sameTitleModeFromLegacy(
+        rawDedup !== '0' && rawDedup !== 'false',
+        rawSkip !== '0' && rawSkip !== 'false',
+      );
+      player.sameTitleMode = migrated;
+      window.localStorage.setItem(SAME_MODE_KEY, migrated);
+    }
   } catch {
     /* 忽略读取失败 */
   }
 }
 
-/** 切换「同名不同词算重复」：写 state + localStorage('anyun-dedup')；键基变了 → 清随机历史 */
-export function setDedupByName(v: boolean) {
-  player.dedupByName = v;
+/** 切换同名处理三态：写 state + localStorage；身份基变了 → 清随机历史 */
+export function setSameTitleMode(mode: SameTitleMode) {
+  if (!isSameTitleMode(mode) || player.sameTitleMode === mode) return;
+  player.sameTitleMode = mode;
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(DEDUP_KEY, v ? '1' : '0');
+      window.localStorage.setItem(SAME_MODE_KEY, mode);
     } catch {
       /* 忽略存储失败 */
     }
@@ -200,19 +211,11 @@ export function setDedupByName(v: boolean) {
   scheduleSessionSave();
 }
 
-const SKIP_SAME_KEY = 'anyun-shuffle-skip-same';
-
-/** 切换「随机避开同名」：写 state + localStorage；不影响「同名不同词算重复」的身份判定 */
-export function setShuffleSkipSameTitle(v: boolean) {
-  player.shuffleSkipSameTitle = v;
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(SKIP_SAME_KEY, v ? '1' : '0');
-    } catch {
-      /* 忽略存储失败 */
-    }
-  }
-  scheduleSessionSave();
+/** 三态循环：同名只算一首 → 同名且同词只算一首 → 每首独立 → 同名只算一首 */
+export function cycleSameTitleMode(): SameTitleMode {
+  const next = nextSameTitleMode(player.sameTitleMode);
+  setSameTitleMode(next);
+  return next;
 }
 
 const MODE_KEY = 'anyun-play-mode';
@@ -256,10 +259,9 @@ export function cyclePlayMode(): PlayMode {
   return next;
 }
 
-/** 曲目标识：同名歌曲（含不同场次）视为同一首；无标题的用切片文件名兜底 */
+/** 曲目标识：由同名处理三态决定（同名 / 同名且同词（无歌词也算同词） / 每条队列项独立） */
 function trackKey(t: Track): string {
-  if (player.dedupByName) return trackKeyOf(t.audio);
-  return hasLyrics(t.audio) ? `L:${t.audio.title}#${lyricsFingerprint(t.audio)}` : trackKeyOf(t.audio);
+  return sameTitleTrackKey(player.sameTitleMode, t.audio, t.queueEntryId);
 }
 
 /** 音频单例挂 globalThis：HMR 重载本模块也不会产生第二实例（防叠播） */
@@ -617,15 +619,12 @@ function recordVisit() {
   }
 }
 
-/** 在当前列表里随机挑一首：已播过的「曲目」不抽；开「随机避开同名」时同名已播歌一并回避；全播过则重置池 */
+/** 在当前列表里随机挑一首：已播过的「曲目」（按同名处理三态的身份 key）不抽；全播过则重置池 */
 export function playRandom() {
   if (usesNativeAudio()) { ensureAudio(); void nativeAudio!.command('random').catch(() => {}); return; }
   if (player.playlist.length === 0) return;
   const keys = player.playlist.map(trackKey);
-  const avoid = player.shuffleSkipSameTitle
-    ? shuffleAvoidIdx(player.playlist.map((t) => t.audio.title), keys, player.playedTitles)
-    : undefined;
-  const pick = pickShuffleIndex(keys, player.playedTitles, player.pos, avoid);
+  const pick = pickShuffleIndex(keys, player.playedTitles, player.pos);
   if (!pick) return;
   if (pick.reset) player.playedTitles = [];
   player.shuffleRedo = []; // 主动随机开新曲：旧的「下一曲回退栈」作废
@@ -639,10 +638,7 @@ export function hasNextTrack(): boolean {
   if (player.mode === 'random') {
     if (n < 2) return false; // 单曲队列没有「另一首」可换
     const keys = player.playlist.map(trackKey);
-    const avoid = player.shuffleSkipSameTitle
-      ? shuffleAvoidIdx(player.playlist.map((t) => t.audio.title), keys, player.playedTitles)
-      : undefined;
-    return peekShuffleNext(keys, player.playedTitles, player.pos, player.shuffleRedo, avoid) != null;
+    return peekShuffleNext(keys, player.playedTitles, player.pos, player.shuffleRedo) != null;
   }
   const cur = player.pos >= 0 ? player.pos : 0;
   return cur < n - 1;
@@ -723,8 +719,10 @@ type SessionSnapshot = {
   shuffle: boolean;
   /** 三态播放模式；旧快照只有 shuffle 布尔值 */
   mode?: PlayMode;
-  skipSame: boolean;
-  dedup: boolean;
+  /** 同名处理三态；旧快照只有 skipSame/dedup 布尔值 */
+  sameMode?: SameTitleMode;
+  skipSame?: boolean;
+  dedup?: boolean;
   rate: number;
   history?: number[]; redo?: number[]; played?: string[];
 };
@@ -739,8 +737,9 @@ function collectSnapshot(): SessionSnapshot | null {
     t: a && Number.isFinite(a.currentTime) ? a.currentTime : 0,
     shuffle: player.mode === 'random',
     mode: player.mode,
-    skipSame: player.shuffleSkipSameTitle,
-    dedup: player.dedupByName,
+    sameMode: player.sameTitleMode,
+    skipSame: false,
+    dedup: player.sameTitleMode === 'title',
     rate: player.playbackRate,
     history: [...player.history], redo: [...player.shuffleRedo], played: [...player.playedTitles],
   };
@@ -874,8 +873,10 @@ export function initSession() {
       player.pos = cur;
       player.mode = isPlayMode(snap.mode) ? snap.mode : snap.shuffle ? 'random' : 'sequential';
       player.shuffle = player.mode === 'random';
-      player.shuffleSkipSameTitle = snap.skipSame !== false;
-      player.dedupByName = snap.dedup !== false;
+      if (isSameTitleMode(snap.sameMode)) player.sameTitleMode = snap.sameMode;
+      else if (typeof snap.dedup === 'boolean' || typeof snap.skipSame === 'boolean') {
+        player.sameTitleMode = sameTitleModeFromLegacy(snap.dedup !== false, snap.skipSame !== false);
+      }
       if (Number.isFinite(snap.rate) && snap.rate > 0) player.playbackRate = clampRate(snap.rate);
       player.sessionRestored = true;
       if (cur >= 0) {

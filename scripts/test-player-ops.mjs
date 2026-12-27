@@ -66,6 +66,7 @@ globalThis.Audio = AudioStub;
 const { player, clearQueue, setPlayMode, cyclePlayMode, onTrackEnded, getAudio, step, hasNextTrack, initSession, scheduleSessionSave, __resetSessionGuardForTest } = await import(
   '../src/lib/player.svelte.ts'
 );
+const { sameTitleTrackKey, sameTitleModeFromLegacy } = await import('../src/lib/same-title-mode.ts');
 
 const audio = (i) => ({
   id: 'ops-audio-' + i,
@@ -256,18 +257,39 @@ ok(hasNextTrack() === true, 'shuffle redo top: next available');
 step(1);
 ok(player.pos === 0, 'shuffle redo top: next pops the redo stack');
 
-// T12 全同名队列（避开同名 + 已播池抽干）：按钮态跟随「池重置」回退，而不是判成没有下一首
+// T12 全同名队列（同名只算一首 + 已播池抽干）：按钮态跟随「池重置」回退，而不是判成没有下一首
 reset();
 const twins = [0, 1].map((i) => ({ queueEntryId: 'ops-twin-' + i, audio: { ...audio(i), title: 'Same title' } }));
 player.playlist = twins;
 player.pos = 1;
 player.track = player.playlist[1];
-player.shuffleSkipSameTitle = true;
+player.sameTitleMode = 'title';
 player.playedTitles = ['T:Same title'];
 forceMode('random');
 ok(hasNextTrack() === true, 'shuffle all-same-title pool reset: next available');
 step(1);
 ok(player.pos === 0, 'shuffle all-same-title pool reset: next advances via reset fallback');
 
+
+// T13 同名处理三态 key：同名 / 同名且同词（无歌词也算同词） / 每首独立
+const sameA = { id: 'a', file: 'a.opus', opus: 'a', title: 'Same', startAt: 1, duration: 10, lyrics: [{ t: 0, text: '词' }], monthId: 'm' };
+const sameB = { ...sameA, id: 'b', file: 'b.opus' };
+const diffLyrics = { ...sameA, id: 'c', file: 'c.opus', lyrics: [{ t: 0, text: '别的词' }] };
+const diffTitle = { ...sameA, id: 'd', file: 'd.opus', title: 'Other' };
+const noLyrics1 = { ...sameA, id: 'e', file: 'e.opus', lyrics: [] };
+const noLyrics2 = { ...sameA, id: 'f', file: 'f.opus', lyrics: [] };
+ok(sameTitleTrackKey('title', sameA, 'q1') === sameTitleTrackKey('title', sameB, 'q2'), 'title mode groups same title');
+ok(sameTitleTrackKey('title', sameA, 'q1') === sameTitleTrackKey('title', diffLyrics, 'q3'), 'title mode ignores different lyrics');
+ok(sameTitleTrackKey('title', sameA, 'q1') !== sameTitleTrackKey('title', diffTitle, 'q4'), 'title mode separates different titles');
+ok(sameTitleTrackKey('title-lyrics', sameA, 'q1') === sameTitleTrackKey('title-lyrics', sameB, 'q2'), 'title-lyrics mode groups same title and same lyrics');
+ok(sameTitleTrackKey('title-lyrics', sameA, 'q1') !== sameTitleTrackKey('title-lyrics', diffLyrics, 'q3'), 'title-lyrics mode separates different lyrics');
+ok(sameTitleTrackKey('title-lyrics', sameA, 'q1') !== sameTitleTrackKey('title-lyrics', diffTitle, 'q4'), 'title-lyrics mode separates same lyrics with different title');
+ok(sameTitleTrackKey('title-lyrics', noLyrics1, 'q5') === sameTitleTrackKey('title-lyrics', noLyrics2, 'q6'), 'title-lyrics mode treats no lyrics as one lyric state');
+ok(sameTitleTrackKey('title-lyrics', noLyrics1, 'q5') !== sameTitleTrackKey('title-lyrics', sameA, 'q1'), 'title-lyrics mode separates no lyrics from lyrics');
+ok(sameTitleTrackKey('track', sameA, 'q1') !== sameTitleTrackKey('track', sameB, 'q2'), 'track mode keeps independent queue entries apart');
+ok(sameTitleTrackKey('track', sameA, 'q1') !== sameTitleTrackKey('track', sameA, 'q2'), 'track mode keys by queue entry id');
+ok(sameTitleModeFromLegacy(true, true) === 'title', 'legacy dedup=true migrates to title');
+ok(sameTitleModeFromLegacy(false, true) === 'title-lyrics', 'legacy dedup=false skip=true migrates to title-lyrics');
+ok(sameTitleModeFromLegacy(false, false) === 'track', 'legacy dedup=false skip=false migrates to track');
 console.log(`player-ops: ${pass} checks passed`);
 process.exit(process.exitCode ?? 0);

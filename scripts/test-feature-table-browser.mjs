@@ -327,14 +327,14 @@ try {
  });
  await check('wide-narrow-player-control-parity', async () => {
   const wide = await setup({ width: 1280, height: 800 });
-  const narrow = await setup({ width: 390, height: 844 });
+  const narrow = await setup({ width: 360, height: 844 });
   await begin(wide.page); await begin(narrow.page);
   // Wide bar keeps all entries flat; narrow folds every entry into the More menu.
   assert.equal(await wide.page.getByRole('button', { name: '更多功能', exact: true }).count(), 0, 'wide bar must not fold');
   await narrow.page.getByRole('button', { name: '更多功能', exact: true }).click();
   const expected = [
    ['queue', '播放队列'], ['mode', '播放模式：顺序播放'], ['rate', '播放倍速'],
-   ['sleep', '睡眠定时器'], ['dedup', '同名不同词算重复'], ['skip', '随机避开同名'],
+   ['sleep', '睡眠定时器'], ['same', '同名处理：同名只算一首'],
   ];
   const narrowSplit = await narrow.page.locator('[data-player-entry]').evaluateAll((els) => {
    const visible = els.filter((el) => el.getClientRects().length > 0);
@@ -357,8 +357,8 @@ try {
   const wideEntries = await collect(wide.page), narrowEntries = await collect(narrow.page);
   assert.deepEqual(narrowEntries, wideEntries, 'wide bar and narrow menu must expose identical entries in the same order');
   assert.deepEqual(wideEntries.map((entry) => [entry.key, entry.name]), expected);
-  assert.deepEqual(wideEntries.map((entry) => entry.pressed), ['false', null, null, null, 'true', 'true']);
-  assert.deepEqual(wideEntries.map((entry) => entry.expanded), [null, null, 'false', 'false', null, null]);
+  assert.deepEqual(wideEntries.map((entry) => entry.pressed), ['false', null, null, null, null]);
+  assert.deepEqual(wideEntries.map((entry) => entry.expanded), [null, null, 'false', 'false', null]);
   // One tri-state control cycles the same way in both layouts; no legacy two-toggle controls remain.
   for (const page of [wide.page, narrow.page]) {
    const states = ['顺序播放', '随机播放', '单曲循环', '顺序播放'];
@@ -369,22 +369,30 @@ try {
    assert.equal(await page.getByRole('button', { name: '随机播放', exact: true }).count(), 0, 'no standalone random toggle');
    assert.equal(await page.getByRole('button', { name: '循环播放', exact: true }).count(), 0, 'no standalone loop toggle');
   }
-  // Boolean entries use the same fixed accessible name and aria-pressed state in both layouts.
-  for (const page of [wide.page, narrow.page]) {
+  // The merged same-title control cycles through the same three states in both layouts; old two toggles are gone.
+  const ensureEntry = async (page, key) => {
+   const entry = page.locator('[data-player-entry="' + key + '"]');
    const more = page.getByRole('button', { name: '更多功能', exact: true });
-   if (await more.count() && await more.getAttribute('aria-expanded') !== 'true') await more.click();
-   for (const [key, name] of [['dedup', '同名不同词算重复'], ['skip', '随机避开同名']]) {
-    const entry = page.locator('[data-player-entry="' + key + '"]');
-    assert.equal(await page.getByRole('button', { name, exact: true }).count(), 1, key + ' accessible name must match its bar/menu entry');
-    assert.equal(await entry.getAttribute('aria-pressed'), 'true');
-    await entry.click();
-    assert.equal(await entry.getAttribute('aria-pressed'), 'false');
-    await entry.click();
-    assert.equal(await entry.getAttribute('aria-pressed'), 'true');
+   if (await more.count() && await more.getAttribute('aria-expanded') !== 'true') {
+    await more.click();
+    await page.waitForFunction(() => document.querySelector('button[aria-label="更多功能"]')?.getAttribute('aria-expanded') === 'true');
+   } else if (!await entry.count() || !await entry.first().isVisible()) {
+    if (await more.count() && await more.getAttribute('aria-expanded') !== 'true') await more.click();
+   }
+   return entry;
+  };
+  for (const page of [wide.page, narrow.page]) {
+   const same = await ensureEntry(page, 'same');
+   assert.equal(await page.getByRole('button', { name: '同名不同词算重复', exact: true }).count(), 0, 'old dedup toggle removed');
+   assert.equal(await page.getByRole('button', { name: '随机避开同名', exact: true }).count(), 0, 'old skip-same toggle removed');
+   const states = ['同名只算一首', '同名且同词只算一首', '每首独立', '同名只算一首'];
+   for (let i = 0; i < states.length - 1; i++) {
+    await same.click();
+    assert.equal(await same.getAttribute('aria-label'), '同名处理：' + states[i + 1]);
    }
   }
   async function openPanel(page, key) {
-   const entry = page.locator('[data-player-entry="' + key + '"]');
+   const entry = await ensureEntry(page, key);
    await entry.click();
    const panel = page.locator('[data-player-panel="' + key + '"]');
    await panel.waitFor({ state: 'visible' });
@@ -423,7 +431,7 @@ try {
  await check('progressive-fold-priority', async () => {
   const { page, errors } = await setup({ width: 520, height: 844 });
   await begin(page);
-  const order = ['queue', 'mode', 'rate', 'sleep', 'dedup', 'skip'];
+  const order = ['queue', 'mode', 'rate', 'sleep', 'same'];
   const states = [];
   for (let width = 520; width >= 270; width -= 2) {
    await page.setViewportSize({ width, height: 844 });
@@ -435,8 +443,8 @@ try {
    states.push({ width, bar });
   }
   const lengths = [...new Set(states.map((state) => state.bar.length))];
-  assert.ok(lengths.includes(6) && lengths.includes(0), 'must progress from flat to fully folded: ' + JSON.stringify(lengths));
-  assert.ok(lengths.length >= 5, 'must expose intermediate one-by-one fold stages: ' + JSON.stringify(lengths));
+  assert.ok(lengths.includes(5) && lengths.includes(0), 'must progress from flat to fully folded: ' + JSON.stringify(lengths));
+  assert.ok(lengths.length >= 4, 'must expose intermediate one-by-one fold stages: ' + JSON.stringify(lengths));
   let previous = states[0].bar.length;
   let maxDrop = 0;
   for (const state of states.slice(1)) {

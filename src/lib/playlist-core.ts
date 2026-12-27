@@ -96,19 +96,17 @@ export function shDayStart(epoch: number): number {
 }
 
 /**
- * 随机挑下标：已播过的「曲目」（同名歌曲一并算已播）优先不抽；
+ * 随机挑下标：已播过的「曲目」（按身份 key）不抽；
  * 池抽干时重置（返回 reset=true），仅避开当前项。
  * @param keys 播放列表每项的 trackKey
  * @param playedKeys 已播曲目 key 集合（数组）
  * @param currentPos 当前项下标
- * @param avoidIdx 额外回避的下标集合（如「随机避开同名」命中的项）；池重置时不生效
  * @returns { index, reset } 或 null（列表为空/只有当前一项）
  */
 export function pickShuffleIndex(
   keys: string[],
   playedKeys: string[],
   currentPos: number,
-  avoidIdx?: Set<number>,
 ): { index: number; reset: boolean } | null {
   const n = keys.length;
   if (n === 0) return null;
@@ -119,7 +117,7 @@ export function pickShuffleIndex(
   let reset = false;
 
   for (let i = 0; i < n; i++) {
-    if (i !== currentPos && !played.has(keys[i]) && !avoidIdx?.has(i)) candidates.push(i);
+    if (i !== currentPos && !played.has(keys[i])) candidates.push(i);
   }
   if (candidates.length === 0) {
     reset = true;
@@ -132,25 +130,6 @@ export function pickShuffleIndex(
 }
 
 /**
- * 「随机避开同名」命中的下标集合：与已播曲目同名的项。
- * 无命中时返回 undefined（调用方据此跳过 avoid 判定）。
- */
-export function shuffleAvoidIdx(
-  titles: string[],
-  keys: string[],
-  playedKeys: string[],
-): Set<number> | undefined {
-  const played = new Set(playedKeys);
-  const avoidTitles = new Set(titles.filter((_, i) => played.has(keys[i])));
-  if (avoidTitles.size === 0) return undefined;
-  const avoid = new Set<number>();
-  titles.forEach((t, i) => {
-    if (avoidTitles.has(t)) avoid.add(i);
-  });
-  return avoid.size ? avoid : undefined;
-}
-
-/**
  * 随机模式下「下一首」会去哪儿：镜像 step(1) 的取曲路径——先看回退栈顶，
  * 栈空才随机抽（含池抽干重置）。只读，不消耗回退栈。
  * @returns 目标下标（含是否需要重置已播池），无可去处时 null
@@ -160,11 +139,10 @@ export function peekShuffleNext(
   playedKeys: string[],
   currentPos: number,
   redo: number[],
-  avoidIdx?: Set<number>,
 ): { index: number; reset: boolean } | null {
   const n = keys.length;
   if (n === 0) return null;
   const top = redo.length ? redo[redo.length - 1] : null;
   if (top != null && top >= 0 && top < n && top !== currentPos) return { index: top, reset: false };
-  return pickShuffleIndex(keys, playedKeys, currentPos, avoidIdx);
+  return pickShuffleIndex(keys, playedKeys, currentPos);
 }

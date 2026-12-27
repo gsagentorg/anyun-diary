@@ -2,13 +2,14 @@
   import { onMount } from 'svelte';
   import SleepCurveEditor from './components/SleepCurveEditor.svelte';
   import { fly } from 'svelte/transition';
-  import { player, step, getAudio, sleep, startSleep, cancelSleep, seekSleepProgress, onTrackEnded, cyclePlayMode, reportPlaybackState, setRate, initRate, initDedup, initMode, initSession, setDedupByName, setShuffleSkipSameTitle, syncLyricMetadata, initSleep, setSleepPreset, setSleepCustom, resetSleepCustom, canStartCustomSleep, hasNextTrack } from './player.svelte.ts';
+  import { player, step, getAudio, sleep, startSleep, cancelSleep, seekSleepProgress, onTrackEnded, cyclePlayMode, reportPlaybackState, setRate, initRate, initSameTitleMode, initMode, initSession, cycleSameTitleMode, syncLyricMetadata, initSleep, setSleepPreset, setSleepCustom, resetSleepCustom, canStartCustomSleep, hasNextTrack } from './player.svelte.ts';
+  import { SAME_TITLE_MODES, sameTitleModeLabel } from './same-title-mode';
   import { fmtClockShort, dateCard } from './types';
   import { hasLyrics } from './lyrics';
   import { usesNativeAudio } from './native-audio';
   import { SLEEP_MODES, SLEEP_CURVE_WIDTH, SLEEP_TRACK_HALF_WIDTH, SLEEP_MIN_REMAINING_SECONDS, clampCurveX, isSleepMode, sleepCurvePath, sleepCurvePoint, sleepProgress, sleepSeekProgress, sleepStage, sleepTrackHit } from './sleep-curves';
   import { PLAY_MODES, playModeLabel } from './play-mode';
-  import { Pause, Play, SkipBack, SkipForward, MoonStar, Shuffle, Repeat1, ListOrdered, ListMusic, Gauge, MoreVertical, Repeat, Filter } from 'lucide-svelte';
+  import { Pause, Play, SkipBack, SkipForward, MoonStar, Shuffle, Repeat1, ListOrdered, ListMusic, Gauge, MoreVertical, Repeat, Fingerprint, Rows3 } from 'lucide-svelte';
 
   let progress = $state(0);
   let duration = $state(0);
@@ -20,14 +21,14 @@
   let sleepWrapEl = $state<HTMLDivElement>();
 
   // 功能钮按常用程度从高到低排列：空间变窄时从尾部逐个收进 ⋮ 菜单。
-  // 播放队列 > 播放模式 > 播放倍速 > 睡眠定时器 > 同名去重 > 随机避开同名
-  const CONTROL_PRIORITY = ['queue', 'mode', 'rate', 'sleep', 'dedup', 'skip'] as const;
+  // 播放队列 > 播放模式 > 播放倍速 > 睡眠定时器 > 同名处理（三态）
+  const CONTROL_PRIORITY = ['queue', 'mode', 'rate', 'sleep', 'same'] as const;
   // 折叠阈值防抖：重新展开时需比刚好放下再多留出的宽度
   const FOLD_HYSTERESIS_PX = 10;
   type FoldKey = (typeof CONTROL_PRIORITY)[number];
   // foldCount = 已收进菜单的尾部条目数（0=全平铺，6=全部进 ⋮）
   let foldCount = $state(0);
-  let widths = $state<{ rate?: number; mode?: number; dedup?: number; skip?: number; sleep?: number; queue?: number }>({});
+  let widths = $state<{ rate?: number; mode?: number; same?: number; sleep?: number; queue?: number }>({});
   function isFolded(key: FoldKey): boolean {
     return foldCount >= CONTROL_PRIORITY.length - CONTROL_PRIORITY.indexOf(key);
   }
@@ -38,8 +39,7 @@
   let titleEl = $state<HTMLSpanElement>();
   let titleBoxEl = $state<HTMLDivElement>();
   let rateBtnEl = $state<HTMLButtonElement>();
-  let dedupBtnEl = $state<HTMLButtonElement>();
-  let skipBtnEl = $state<HTMLButtonElement>();
+  let sameEl = $state<HTMLElement>();
   let sleepBtnEl = $state<HTMLButtonElement>();
   let dotsBtn = $state<HTMLButtonElement>();
   let queueBtnEl = $state<HTMLButtonElement>();
@@ -85,7 +85,7 @@
       : `睡眠时长手柄（未启动），开始后才能拖动调节进度`,
   );
 
-  onMount(() => { initRate(); initDedup(); initMode(); initSession(); initSleep(); });
+  onMount(() => { initRate(); initSameTitleMode(); initMode(); initSession(); initSleep(); });
 
   $effect(() => {
     const a = getAudio();
@@ -359,8 +359,7 @@
     if (!bar || !row || !res) return;
     setW('rate', rateBtnEl);
     setW('mode', modeEl);
-    setW('dedup', dedupBtnEl);
-    setW('skip', skipBtnEl);
+    setW('same', sameEl);
     setW('sleep', sleepBtnEl);
     setW('queue', queueBtnEl);
     if (dotsBtn?.offsetWidth) dotsW = dotsBtn.offsetWidth;
@@ -437,6 +436,8 @@
   const pct = $derived(duration > 0 ? Math.min(100, (progress / duration) * 100) : 0);
   const modeLabel = $derived(playModeLabel(player.mode));
   const modeHint = $derived(PLAY_MODES.find((m) => m.id === player.mode)?.hint ?? '');
+  const sameLabel = $derived(sameTitleModeLabel(player.sameTitleMode));
+  const sameHint = $derived(SAME_TITLE_MODES.find((m) => m.id === player.sameTitleMode)?.hint ?? '');
 </script>
 
 {#snippet modeControl(variant: 'icon' | 'row')}
@@ -458,6 +459,28 @@
       <ListOrdered class="h-4 w-4" />
     {/if}
     {#if variant === 'row'}<span>播放模式：{modeLabel}</span>{/if}
+  </button>
+{/snippet}
+
+{#snippet sameTitleControl(variant: 'icon' | 'row')}
+  <button
+    class={(variant === 'icon'
+      ? 'flex h-9 w-9 items-center justify-center rounded-md transition hover:bg-base-200 '
+      : 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 ') +
+      (player.sameTitleMode !== 'title' ? 'text-accent' : '')}
+    onclick={() => cycleSameTitleMode()}
+    aria-label={`同名处理：${sameLabel}`}
+    title={`${sameLabel} · ${sameHint}（点击切换）`}
+    data-player-entry="same"
+  >
+    {#if player.sameTitleMode === 'title'}
+      <Repeat class="h-4 w-4" />
+    {:else if player.sameTitleMode === 'title-lyrics'}
+      <Fingerprint class="h-4 w-4" />
+    {:else}
+      <Rows3 class="h-4 w-4" />
+    {/if}
+    {#if variant === 'row'}<span>同名处理：{sameLabel}</span>{/if}
   </button>
 {/snippet}
 
@@ -791,34 +814,11 @@
           </div>
         {/if}
 
-        <!-- 折叠级（较少用，较早折）：同名不同词算重复（随机去重开关） -->
-        {#if !isFolded('dedup')}
-          <button
-            bind:this={dedupBtnEl}
-            class="rounded-md p-1.5 transition hover:bg-base-200 sm:p-2 {player.dedupByName ? 'text-accent' : ''}"
-            onclick={() => setDedupByName(!player.dedupByName)}
-            aria-label="同名不同词算重复"
-            aria-pressed={player.dedupByName}
-            title="同名不同词算重复"
-            data-player-entry="dedup"
-          >
-            <Repeat class="h-4 w-4" />
-          </button>
-        {/if}
-
-        <!-- 折叠级（最不常用，最先折）：随机避开同名（随机池是否回避已播同名歌） -->
-        {#if !isFolded('skip')}
-          <button
-            bind:this={skipBtnEl}
-            class="rounded-md p-1.5 transition hover:bg-base-200 sm:p-2 {player.shuffleSkipSameTitle ? 'text-accent' : ''}"
-            onclick={() => setShuffleSkipSameTitle(!player.shuffleSkipSameTitle)}
-            aria-label="随机避开同名"
-            aria-pressed={player.shuffleSkipSameTitle}
-            title="随机避开同名"
-            data-player-entry="skip"
-          >
-            <Filter class="h-4 w-4" />
-          </button>
+        <!-- 折叠级（最少用，最先折）：随机同名处理（同名只算一首 / 同名且同词只算一首 / 每首独立） -->
+        {#if !isFolded("same")}
+          <span class="inline-flex" bind:this={sameEl}>
+            {@render sameTitleControl('icon')}
+          </span>
         {/if}
 
         <!-- ⋮ 折叠菜单（仅折了钮时出现） -->
@@ -896,26 +896,7 @@
                     {/if}
                   </div>
                 {/if}
-                {#if isFolded('dedup')}
-                  <div class="mt-1 border-t border-base-300 pt-1">
-                    <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {player.dedupByName ? 'text-accent' : ''}"
-                      onclick={() => setDedupByName(!player.dedupByName)}
-                      aria-label="同名不同词算重复" aria-pressed={player.dedupByName} title="同名不同词算重复" data-player-entry="dedup">
-                      <Repeat class="h-4 w-4" />
-                      <span>同名不同词算重复{player.dedupByName ? '：开' : '：关'}</span>
-                    </button>
-                  </div>
-                {/if}
-                {#if isFolded('skip')}
-                  <div class="mt-1 border-t border-base-300 pt-1">
-                    <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {player.shuffleSkipSameTitle ? 'text-accent' : ''}"
-                      onclick={() => setShuffleSkipSameTitle(!player.shuffleSkipSameTitle)}
-                      aria-label="随机避开同名" aria-pressed={player.shuffleSkipSameTitle} title="随机避开同名" data-player-entry="skip">
-                      <Filter class="h-4 w-4" />
-                      <span>随机避开同名{player.shuffleSkipSameTitle ? '：开' : '：关'}</span>
-                    </button>
-                  </div>
-                {/if}
+                {#if isFolded('same')}<div class="mt-1 border-t border-base-300 pt-1">{@render sameTitleControl('row')}</div>{/if}
               </div>
             {/if}
           </div>

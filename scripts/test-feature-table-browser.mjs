@@ -333,8 +333,8 @@ try {
   assert.equal(await wide.page.getByRole('button', { name: '更多功能', exact: true }).count(), 0, 'wide bar must not fold');
   await narrow.page.getByRole('button', { name: '更多功能', exact: true }).click();
   const expected = [
-   ['mode', '播放模式：顺序播放'], ['rate', '播放倍速'], ['sleep', '睡眠定时器'],
-   ['queue', '播放队列'], ['dedup', '同名不同词算重复'], ['skip', '随机避开同名'],
+   ['queue', '播放队列'], ['mode', '播放模式：顺序播放'], ['rate', '播放倍速'],
+   ['sleep', '睡眠定时器'], ['dedup', '同名不同词算重复'], ['skip', '随机避开同名'],
   ];
   const narrowSplit = await narrow.page.locator('[data-player-entry]').evaluateAll((els) => {
    const visible = els.filter((el) => el.getClientRects().length > 0);
@@ -357,8 +357,8 @@ try {
   const wideEntries = await collect(wide.page), narrowEntries = await collect(narrow.page);
   assert.deepEqual(narrowEntries, wideEntries, 'wide bar and narrow menu must expose identical entries in the same order');
   assert.deepEqual(wideEntries.map((entry) => [entry.key, entry.name]), expected);
-  assert.deepEqual(wideEntries.map((entry) => entry.pressed), [null, null, null, 'false', 'true', 'true']);
-  assert.deepEqual(wideEntries.map((entry) => entry.expanded), [null, 'false', 'false', null, null, null]);
+  assert.deepEqual(wideEntries.map((entry) => entry.pressed), ['false', null, null, null, 'true', 'true']);
+  assert.deepEqual(wideEntries.map((entry) => entry.expanded), [null, null, 'false', 'false', null, null]);
   // One tri-state control cycles the same way in both layouts; no legacy two-toggle controls remain.
   for (const page of [wide.page, narrow.page]) {
    const states = ['顺序播放', '随机播放', '单曲循环', '顺序播放'];
@@ -423,7 +423,7 @@ try {
  await check('progressive-fold-priority', async () => {
   const { page, errors } = await setup({ width: 520, height: 844 });
   await begin(page);
-  const order = ['mode', 'rate', 'sleep', 'queue', 'dedup', 'skip'];
+  const order = ['queue', 'mode', 'rate', 'sleep', 'dedup', 'skip'];
   const states = [];
   for (let width = 520; width >= 270; width -= 2) {
    await page.setViewportSize({ width, height: 844 });
@@ -445,8 +445,25 @@ try {
    previous = state.bar.length;
   }
   assert.ok(maxDrop <= 2, 'only the first fold may drop two slots because the More button takes one slot; later folds are one at a time');
+  // Hysteresis: after folding at a transition width, widening by 4px (below the ~10px slack) must not re-expand;
+  // widening by 16px (above the slack) must bring one entry back.
+  const singleDrop = states.find((state, index) => index > 0 && states[index - 1].bar.length - state.bar.length === 1 && state.bar.length >= 2);
+  assert.ok(singleDrop, 'single-entry fold transition exists');
+  const barAt = async (width) => {
+   await page.setViewportSize({ width, height: 844 });
+   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+   return page.evaluate(() => [...document.querySelectorAll('[data-player-entry]')]
+    .filter((el) => el.getClientRects().length > 0 && !el.closest('.absolute.bottom-full'))
+    .map((el) => el.getAttribute('data-player-entry')));
+  };
+  const atFold = await barAt(singleDrop.width);
+  assert.deepEqual(atFold, singleDrop.bar, 'setting the transition width re-applies the folded layout');
+  const withinSlack = await barAt(singleDrop.width + 4);
+  assert.equal(withinSlack.length, singleDrop.bar.length, 'hysteresis keeps the folded state until enough slack exists');
+  const expanded = await barAt(singleDrop.width + 16);
+  assert.equal(expanded.length, singleDrop.bar.length + 1, 'widening past the hysteresis slack restores one entry');
   assert.deepEqual(errors, []);
-  return { stages: lengths, transitions: states.filter((state, index) => index === 0 || state.bar.length !== states[index - 1].bar.length).map((state) => ({ width: state.width, visible: state.bar.length })) };
+  return { stages: lengths, transitions: states.filter((state, index) => index === 0 || state.bar.length !== states[index - 1].bar.length).map((state) => ({ width: state.width, visible: state.bar.length })), hysteresis: { foldWidth: singleDrop.width, visible: singleDrop.bar.length, atPlus4: withinSlack.length, atPlus16: expanded.length } };
  });
  assert.deepEqual(serverErrors, []);
 } finally {

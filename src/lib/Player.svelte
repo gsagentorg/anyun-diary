@@ -20,8 +20,10 @@
   let sleepWrapEl = $state<HTMLDivElement>();
 
   // 功能钮按常用程度从高到低排列：空间变窄时从尾部逐个收进 ⋮ 菜单。
-  // 播放模式 > 播放倍速 > 睡眠定时器 > 播放队列 > 同名去重 > 随机避开同名
-  const CONTROL_PRIORITY = ['mode', 'rate', 'sleep', 'queue', 'dedup', 'skip'] as const;
+  // 播放队列 > 播放模式 > 播放倍速 > 睡眠定时器 > 同名去重 > 随机避开同名
+  const CONTROL_PRIORITY = ['queue', 'mode', 'rate', 'sleep', 'dedup', 'skip'] as const;
+  // 折叠阈值防抖：重新展开时需比刚好放下再多留出的宽度
+  const FOLD_HYSTERESIS_PX = 10;
   type FoldKey = (typeof CONTROL_PRIORITY)[number];
   // foldCount = 已收进菜单的尾部条目数（0=全平铺，6=全部进 ⋮）
   let foldCount = $state(0);
@@ -369,8 +371,11 @@
     const residentW = res.offsetWidth;
     if (!avail || !residentW) return;
     const gap = parseFloat(getComputedStyle(row).columnGap || '0') || 0;
-    let fold = 0;
+    let fold = foldCount;
+    // 放不下才继续折叠（不因宽度微小回弹而反复展开）
     while (fold < CONTROL_PRIORITY.length && needFor(fold, residentW, gap) > avail) fold++;
+    // 重新展开需留出滞回富余，避免阈值附近抖动
+    while (fold > 0 && needFor(fold - 1, residentW, gap) <= avail - FOLD_HYSTERESIS_PX) fold--;
     if (fold !== foldCount) foldCount = fold;
     if (foldCount === 0 && menuOpen) menuOpen = false;
   }
@@ -716,7 +721,22 @@
           </button>
         </div>
 
-        <!-- 折叠级（最常用，最后才折）：播放模式：随机 → 单曲循环 → 顺序 -->
+        <!-- 折叠级（最常用，最后才折）：播放队列（折进 ⋮ 菜单时由菜单项打开队列） -->
+        {#if !isFolded('queue') && player.playlist.length > 0}
+          <button
+            bind:this={queueBtnEl}
+            class="rounded-md p-1.5 transition hover:bg-base-200 sm:p-2 {player.queueOpen ? 'text-accent' : ''}"
+            onclick={() => (player.queueOpen = !player.queueOpen)}
+            aria-label="播放队列"
+            aria-pressed={player.queueOpen}
+            title="播放队列"
+            data-player-entry="queue"
+          >
+            <ListMusic class="h-4 w-4" />
+          </button>
+        {/if}
+
+        <!-- 折叠级：播放模式：随机 → 单曲循环 → 顺序 -->
         {#if !isFolded('mode')}
           <span class="inline-flex" bind:this={modeEl}>
             {@render modeControl('icon')}
@@ -771,21 +791,6 @@
           </div>
         {/if}
 
-        <!-- 折叠级：播放队列（折进 ⋮ 菜单时由菜单项打开队列） -->
-        {#if !isFolded('queue') && player.playlist.length > 0}
-          <button
-            bind:this={queueBtnEl}
-            class="rounded-md p-1.5 transition hover:bg-base-200 sm:p-2 {player.queueOpen ? 'text-accent' : ''}"
-            onclick={() => (player.queueOpen = !player.queueOpen)}
-            aria-label="播放队列"
-            aria-pressed={player.queueOpen}
-            title="播放队列"
-            data-player-entry="queue"
-          >
-            <ListMusic class="h-4 w-4" />
-          </button>
-        {/if}
-
         <!-- 折叠级（较少用，较早折）：同名不同词算重复（随机去重开关） -->
         {#if !isFolded('dedup')}
           <button
@@ -835,6 +840,21 @@
                 transition:fly={{ y: -8, duration: 160 }}
                 class="absolute bottom-full right-0 mb-2 max-h-[70dvh] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-base-300 bg-base-100 p-2 shadow-lg"
               >
+                {#if isFolded('queue') && player.playlist.length > 0}
+                  <div class="mt-1 border-t border-base-300 pt-1">
+                    <button
+                      class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {player.queueOpen ? 'text-accent' : ''}"
+                      onclick={() => { player.queueOpen = true; menuOpen = false; }}
+                      aria-label="播放队列"
+                      aria-pressed={player.queueOpen}
+                      title="播放队列"
+                      data-player-entry="queue"
+                    >
+                      <ListMusic class="h-4 w-4" />
+                      <span>播放队列</span>
+                    </button>
+                  </div>
+                {/if}
                 {#if isFolded('mode')}<div class="mt-1 border-t border-base-300 pt-1">{@render modeControl('row')}</div>{/if}
                 {#if isFolded('rate')}
                   <div class="mt-1 border-t border-base-300 pt-1" bind:this={rateWrapEl}>
@@ -874,21 +894,6 @@
                     {#if sleepOpen}
                       <div class="mt-1 px-1 pt-1" data-player-panel="sleep">{@render sleepPanel()}</div>
                     {/if}
-                  </div>
-                {/if}
-                {#if isFolded('queue') && player.playlist.length > 0}
-                  <div class="mt-1 border-t border-base-300 pt-1">
-                    <button
-                      class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition hover:bg-base-200 {player.queueOpen ? 'text-accent' : ''}"
-                      onclick={() => { player.queueOpen = true; menuOpen = false; }}
-                      aria-label="播放队列"
-                      aria-pressed={player.queueOpen}
-                      title="播放队列"
-                      data-player-entry="queue"
-                    >
-                      <ListMusic class="h-4 w-4" />
-                      <span>播放队列</span>
-                    </button>
                   </div>
                 {/if}
                 {#if isFolded('dedup')}

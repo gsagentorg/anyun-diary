@@ -1,0 +1,186 @@
+name: Images
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    name: (image) check credentials
+    if: github.repository_owner == 'gsagentorg' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.creds.outputs.publish }}
+    steps:
+      - id: creds
+        env:
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+        run: |
+          if [ -n "$ACR_USERNAME" ] && [ -n "$ACR_PASSWORD" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::ACR credentials are not configured; skipping image build and deploy."
+          fi
+  image-amd64:
+    name: (image) linux/amd64
+    needs: setup
+    if: github.repository_owner == 'gsagentorg' && github.event_name == 'push' && needs.setup.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    env:
+      REGISTRY: registry.cn-hangzhou.aliyuncs.com
+      IMAGE: bcws/timeline-visualizer
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE }}
+          tags: |
+            type=sha,suffix=-amd64
+            type=ref,event=branch,suffix=-amd64
+
+      - name: Login to ACR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Build linux/amd64 image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          push: true
+          provenance: false
+          sbom: false
+
+  image-arm64:
+    name: (image) linux/arm64
+    needs: setup
+    if: github.repository_owner == 'gsagentorg' && github.event_name == 'push' && needs.setup.outputs.publish == 'true'
+    runs-on: ubuntu-24.04-arm
+    env:
+      REGISTRY: registry.cn-hangzhou.aliyuncs.com
+      IMAGE: bcws/timeline-visualizer
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE }}
+          tags: |
+            type=sha,suffix=-arm64
+            type=ref,event=branch,suffix=-arm64
+
+      - name: Login to ACR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Build linux/arm64 image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/arm64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          push: true
+          provenance: false
+          sbom: false
+
+  merge:
+    name: (image) multi-arch manifest
+    needs: [image-amd64, image-arm64]
+    if: github.repository_owner == 'gsagentorg' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    env:
+      REGISTRY: registry.cn-hangzhou.aliyuncs.com
+      IMAGE: bcws/timeline-visualizer
+    steps:
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE }}
+          flavor: |
+            latest=false
+          tags: |
+            type=sha
+            type=ref,event=branch
+
+      - name: Login to ACR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      # Merge the per-architecture images pushed by image-amd64 / image-arm64.
+      - name: Create manifest list and push
+        run: |
+          set -euo pipefail
+          sha_tag=$(jq -r '[."tag-names"[] | select(startswith("sha-"))][0] // empty' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          test -n "$sha_tag"
+          src="${{ env.REGISTRY }}/${{ env.IMAGE }}:${sha_tag}"
+          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            "${src}-amd64" "${src}-arm64"
+
+      - name: Inspect image
+        run: docker buildx imagetools inspect ${{ env.REGISTRY }}/${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
+
+  restart-main:
+    name: (deploy) restart MCSM instance (main)
+    needs: merge
+    if: github.repository_owner == 'gsagentorg' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-restart-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: gsmainagent/mcsm-restart-action@v1
+        with:
+          panel-url: ${{ secrets.MCSM_BCW2_TOP_BASE_URL }}
+          daemon-id: ${{ secrets.TIMELINE_VISUALIZER_NODE_ID }}
+          instance-id: ${{ secrets.TIMELINE_VISUALIZER_INSTANCE_ID }}
+          api-key: ${{ secrets.MCSM_BCW2_TOP_KEY }}
+
+  restart-tsxt:
+    name: (deploy) restart MCSM instance (tsxt)
+    needs: merge
+    if: github.repository_owner == 'gsagentorg' && github.event_name == 'push' && github.ref == 'refs/heads/tsxt'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-restart-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: gsmainagent/mcsm-restart-action@v1
+        with:
+          panel-url: ${{ secrets.MCSM_BCW2_TOP_BASE_URL }}
+          daemon-id: ${{ secrets.TIMELINE_VISUALIZER_TSXT_NODE_ID }}
+          instance-id: ${{ secrets.TIMELINE_VISUALIZER_TSXT_INSTANCE_ID }}
+          api-key: ${{ secrets.MCSM_BCW2_TOP_KEY }}

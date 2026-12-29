@@ -85,6 +85,17 @@ SvelteKit 2（Svelte 5 runes）+ Vite 7 + Tailwind CSS 4 + lucide-svelte；支�
 4. 按 .env.example 配置持久化后端和查询月份上限；真实配置只放部署环境。可选 PUBLIC_LIVE_ROOM_ID 配置直播区块。
 5. Vercel 产物为 .vercel/output/；adapter-node 由部署平台运行构建产物。音频路由需支持 Range，发布数据与应用构建分离。
 
+### Docker 镜像
+
+仓库根的 `Dockerfile` 多阶段构建 adapter-node 镜像（构建阶段装全量依赖并执行 `pnpm run build`，运行阶段只带生产依赖）：
+
+```bash
+docker build -t anyun-diary .
+docker run --rm -p 3000:3000 --env-file .env anyun-diary
+```
+
+`PUBLIC_*`（含 `PUBLIC_LIVE_ROOM_ID`）与存储配置均在运行时从环境读取（见 `.env.example`）。监听地址由 `HOST` / `PORT` 控制，默认 `0.0.0.0:3000`。任意分支 push 时 CI 构建 linux/amd64 与 linux/arm64 镜像并合成多架构 `sha-<7>` 与分支名标签（`main` 分支即 `main`）；`main` 与 `tsxt` 推送会触发各自部署实例重启。
+
 本地 pnpm run dev；生产先 pnpm run build，再由已有服务管理器发布。端口、域名、隧道及具体 unit 属私有部署配置，不在此固化。不要照抄旧 RUNBOOK 的数据命令，不在测试时重启服务或发布真实存储。
 
 ## iOS App（Capacitor）

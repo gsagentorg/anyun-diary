@@ -1,0 +1,17 @@
+.git
+.github
+node_modules
+.svelte-kit
+build
+cap
+.vercel
+.env
+.env.*
+!.env.example
+.publish-cache
+.cache
+static/audio
+deploy-snapshots
+ios
+docs
+*.log

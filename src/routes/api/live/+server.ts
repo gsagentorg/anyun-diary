@@ -1,5 +1,5 @@
 import type { RequestHandler } from "./$types";
-import * as publicEnv from "$env/static/public";
+import { env as publicEnv } from "$env/dynamic/public";
 import { mapLiveBrandImages } from "$lib/live-brand";
 
 const rawRoomId = (publicEnv as unknown as Record<string, string | undefined>)[

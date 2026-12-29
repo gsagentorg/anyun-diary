@@ -6,7 +6,7 @@
   import { fmtClockShort, dateCard } from './types';
   import { hasLyrics } from './lyrics';
   import { usesNativeAudio } from './native-audio';
-  import { SLEEP_MODES, SLEEP_CURVE_WIDTH, SLEEP_TRACK_HALF_WIDTH, SLEEP_DRAG_DEAD_ZONE, clampCurveX, isSleepMode, sleepCurvePath, sleepCurvePoint, sleepProgress, sleepSeekProgress, sleepStage, sleepTrackHit } from './sleep-curves';
+  import { SLEEP_MODES, SLEEP_CURVE_WIDTH, SLEEP_TRACK_HALF_WIDTH, SLEEP_DRAG_DEAD_ZONE, clampCurveX, isSleepMode, sleepCurvePath, sleepCurvePoint, sleepSeekProgress, sleepStage, sleepTrackHit } from './sleep-curves';
   import { PLAY_MODES, playModeLabel } from './play-mode';
   import { Pause, Play, SkipBack, SkipForward, MoonStar, Shuffle, Repeat1, ListOrdered, ListMusic, Gauge, MoreVertical, Repeat, Filter } from 'lucide-svelte';
 
@@ -53,9 +53,7 @@
   const PRESETS = [15, 25, 40, 55, 70, 90];
   const RATE_PRESETS = [0.5, 1, 1.5, 2, 3];
   const selectedSleepMode = $derived(SLEEP_MODES.find((mode) => mode.id === sleep.preset)!);
-  const activeSleepMode = $derived(SLEEP_MODES.find((mode) => mode.id === sleep.mode)!);
   const sleepRunning = $derived(sleep.until != null && sleep.started != null);
-  const shownSleepMode = $derived(sleepRunning ? activeSleepMode : selectedSleepMode);
   const sleepTotalMs = $derived(sleepRunning ? sleep.until! - sleep.started! : 0);
   // 拖动中优先用本地进度：与定时器解耦，松手后才交回墙钟（见 commitSleepDrag）。
   const sleepPosition = $derived(sleepDragProgress != null && sleepRunning ? sleepDragProgress : sleep.progress);
@@ -65,18 +63,11 @@
       ? Math.max(0, Math.ceil((1 - sleepDragProgress) * sleep.plannedSeconds))
       : sleep.remaining,
   );
-  const shownSleepCustom = $derived(sleepRunning ? sleep.activeCustom : sleep.custom);
   const customSleepBlocked = $derived(sleep.preset === 'custom' && !canStartCustomSleep());
-  const sleepPoint = $derived(sleepCurvePoint(shownSleepMode.id, sleepPosition, shownSleepCustom));
+  const sleepPoint = $derived(sleepCurvePoint(selectedSleepMode.id, sleepPosition, sleep.custom));
   const sleepPercent = $derived(Math.floor(sleepPosition * 100 + 1e-9));
-  const currentSleepStage = $derived(sleepStage(shownSleepMode.id, sleepPosition, shownSleepCustom));
+  const currentSleepStage = $derived(sleepStage(selectedSleepMode.id, sleepPosition, sleep.custom));
   const sleepElapsed = $derived(Math.max(0, Math.floor(sleepTotalMs / 1000 - sleepDisplayRemaining)));
-  const sleepBaseSeconds = $derived(sleepRunning ? Math.max(1, sleep.plannedSeconds) : 0);
-  const sleepHandleLabel = $derived(
-    sleepRunning
-      ? `睡眠结束时间手柄，剩余 ${fmtClockShort(sleepDisplayRemaining)}，左右拖动或方向键调整`
-      : `睡眠时长手柄（未启动），开始后才能拖动调节进度`,
-  );
 
   onMount(() => { initRate(); initDedup(); initMode(); initSession(); initSleep(); });
 
@@ -475,7 +466,7 @@
 {#snippet sleepPanel()}
   <div class="px-1 pb-1 text-2xs uppercase tracking-wide opacity-50">睡眠定时器</div>
   <label class="mb-1 block px-1 text-xs" >
-    {sleepRunning ? '下次启动方式' : '渐弱方式'}
+    渐弱方式
     <select
       class="mt-1 w-full rounded-md border border-base-300 bg-base-100 px-1.5 py-1.5 text-xs"
       value={sleep.preset}
@@ -487,16 +478,15 @@
     </select>
   </label>
   {#if sleep.preset === 'custom'}
-    <SleepCurveEditor parameters={sleep.custom} onchange={setSleepCustom} onreset={resetSleepCustom} running={sleepRunning} supported={!customSleepBlocked} />
+    <SleepCurveEditor parameters={sleep.custom} onchange={setSleepCustom} onreset={resetSleepCustom} supported={!customSleepBlocked} />
   {/if}
-  {#if sleepRunning}<p class="mt-1 px-1 text-2xs font-medium">当前运行：{shownSleepMode.label}</p>{/if}
-  <p class="px-1 text-2xs leading-relaxed opacity-70">{shownSleepMode.description}</p>
+  <p class="px-1 text-2xs leading-relaxed opacity-70">{selectedSleepMode.description}</p>
   <svg
     bind:this={sleepSvgEl}
     class="my-1 h-12 w-full text-accent"
     viewBox="-4 0 188 44"
     role="group"
-    aria-label={`${shownSleepMode.label}音量变化示意，横轴为时间，纵轴为相对分贝${sleepRunning ? `；当前位置：已过${sleepPercent}%，${currentSleepStage}；拖动整条竖线调整渐弱进度` : ''}`}
+    aria-label={`${selectedSleepMode.label}音量变化示意，横轴为时间，纵轴为相对分贝${sleepRunning ? `；当前位置：已过${sleepPercent}%，${currentSleepStage}；拖动整条竖线调整渐弱进度` : ''}`}
     style={sleepRunning
       ? 'touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none'
       : undefined}
@@ -507,7 +497,7 @@
     onlostpointercapture={onSleepTrackUp}
   >
     <path d="M0,38 H180" fill="none" stroke="currentColor" opacity="0.2" />
-    <path d={sleepCurvePath(shownSleepMode.id, shownSleepCustom)} fill="none" stroke="currentColor" stroke-width="2" />
+    <path d={sleepCurvePath(selectedSleepMode.id, sleep.custom)} fill="none" stroke="currentColor" stroke-width="2" />
     {#if sleepRunning}
       <line x1={sleepPoint.x} x2={sleepPoint.x} y1="1" y2="40" stroke="currentColor" stroke-width="1" stroke-dasharray="2 2" opacity="0.6" />
       <g
@@ -559,7 +549,6 @@
     <input
       type="number"
       min="1"
-      max="600"
       bind:value={customMin}
       oninput={() => {}}
       class="w-16 rounded-md border border-base-300 bg-base-200 px-1.5 py-0.5 text-xs tabular-nums"
@@ -576,8 +565,7 @@
   </div>
   {#if sleep.until != null}
     <p class="mt-2 px-1 text-2xs leading-relaxed" role="status">
-      进行中：{activeSleepMode.label} · 剩余 {fmtClockShort(sleepDisplayRemaining)}
-      {#if sleep.preset !== sleep.mode || sleep.preset === 'custom'}<br />选择及参数修改在重新开始后生效；当前曲线使用启动时的快照。{/if}
+      进行中：{selectedSleepMode.label} · 剩余 {fmtClockShort(sleepDisplayRemaining)}
     </p>
   {/if}
   {#if sleep.notice}<p class="mt-1 px-1 text-2xs leading-relaxed text-warning" role="status">{sleep.notice}</p>{/if}

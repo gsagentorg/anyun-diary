@@ -109,7 +109,6 @@ export function sleepCurvePath(mode: SleepMode, custom?: SleepCustomParameters):
 /** Curve plot width in the shared 188-wide viewBox. */
 export const SLEEP_CURVE_WIDTH = 180;
 /** Curve width in the shared SVG viewBox (legacy alias used by the handle helpers). */
-export const SLEEP_AXIS_WIDTH = SLEEP_CURVE_WIDTH;
 /**
  * Half-width of the drag track in viewBox units. The whole vertical line is the hit area
  * (≈44 px tall × ≈26 px wide in viewBox units; ≈42 px wide on a phone), because a
@@ -120,16 +119,9 @@ export const SLEEP_TRACK_HALF_WIDTH = 13;
 export function clampCurveX(x: number): number {
   return Number.isFinite(x) ? Math.max(0, Math.min(SLEEP_CURVE_WIDTH, x)) : 0;
 }
-/** Viewbox units near either end that snap to 0/1 so the handle can reach both ends. */
-export const SLEEP_EDGE_SNAP = 1.5;
 /** Curve x coordinate to fade progress (0 = start, 1 = deadline). */
 export function sleepSeekProgress(x: number): number {
-  const c = clampCurveX(x);
-  // 手指/指针的落点按像素量化，离端点差一两个单位就永远到不了 100%/0%；
-  // 端点附近吸附，保证两端都真的可达。
-  if (c >= SLEEP_CURVE_WIDTH - SLEEP_EDGE_SNAP) return 1;
-  if (c <= SLEEP_EDGE_SNAP) return 0;
-  return c / SLEEP_CURVE_WIDTH;
+  return clampCurveX(x) / SLEEP_CURVE_WIDTH;
 }
 /** Hit test for the drag track: the full vertical line, not just the marker dot. */
 export function sleepTrackHit(pointerX: number, handleX: number, halfWidth = SLEEP_TRACK_HALF_WIDTH): boolean {
@@ -144,33 +136,6 @@ export function sleepTrackHit(pointerX: number, handleX: number, halfWidth = SLE
  * Deliberate slow drags move far beyond it.
  */
 export const SLEEP_DRAG_DEAD_ZONE = 0.01;
-/** A dragged end may never shorten the timer below one minute. */
-export const MIN_SLEEP_SECONDS = 60;
-export const MIN_SLEEP_MINUTES = 1;
-
-/**
- * Drag handle to remaining seconds. `x` is the owner's axis coordinate
- * (0 = full length, 180 = no time left); the UI passes `180 - handleX`
- * so the right-end handle still reads left-to-right as "shorter".
- */
-export function sleepSecondsFromHandle(x: number, totalSeconds: number): number {
-  const distance = Number.isFinite(x) ? Math.max(0, Math.min(SLEEP_AXIS_WIDTH, x)) : 0;
-  const base = Number.isFinite(totalSeconds) && totalSeconds > 0 ? totalSeconds : 0;
-  return Math.max(MIN_SLEEP_SECONDS, Math.round((1 - distance / SLEEP_AXIS_WIDTH) * base));
-}
-
-/** Preview-mode counterpart: whole minutes, never below one. */
-export function sleepMinutesFromHandle(x: number, totalMinutes: number): number {
-  const distance = Number.isFinite(x) ? Math.max(0, Math.min(SLEEP_AXIS_WIDTH, x)) : 0;
-  const base = Number.isFinite(totalMinutes) && totalMinutes > 0 ? totalMinutes : 0;
-  return Math.max(MIN_SLEEP_MINUTES, Math.round((1 - distance / SLEEP_AXIS_WIDTH) * base));
-}
-
-/** Uses the existing countdown tick; no second clock or timer to drift. */
-export function sleepProgress(totalMs: number, remainingSeconds: number): number {
-  if (!Number.isFinite(totalMs) || totalMs <= 0 || !Number.isFinite(remainingSeconds)) return 0;
-  return Math.max(0, Math.min(1, (totalMs - remainingSeconds * 1000) / totalMs));
-}
 export function sleepStage(mode: SleepMode, progress: number, custom?: SleepCustomParameters): string {
   const t = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
   if (t >= 1) return '已结束';

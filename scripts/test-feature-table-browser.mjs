@@ -32,8 +32,13 @@ async function listen(server) {
  return 'http://127.0.0.1:' + server.address().port;
 }
 async function check(name, fn) {
+ // 每个用例只保留自己的 context：上一用例遗留的页面会在后台继续请求，污染全局 apiReads。
+ const start = contexts.length;
  try { const evidence = await fn(); results.push({ name, status: 'PASS', evidence }); }
  catch (e) { results.push({ name, status: 'FAIL', error: e.stack || String(e) }); }
+ finally {
+  for (const context of contexts.splice(start)) await context.close().catch(() => {});
+ }
  console.log(JSON.stringify(results.at(-1)));
 }
 try {
@@ -208,9 +213,9 @@ try {
   const midwayLeft = await secondsLeft();
   assert.ok(midwayLeft >= 445 && midwayLeft <= 450, 'midpoint keeps 7m30: ' + midwayLeft);
   // 拖到最右端并按住：线可以到终点，但拖动中不结束任何东西（不暂停、不定时归零）。
-  p = await point(180); await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.endX, p.endY, { steps: 8 });
+  p = await point(184); await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.endX, p.endY, { steps: 8 });
   const endPreview = await percent();
-  assert.equal(endPreview, 100, 'handle must reach exactly 100% (no one-minute floor, end snaps): ' + endPreview);
+  assert.equal(endPreview, 100, 'handle must reach exactly 100% at the axis end: ' + endPreview);
   const endPreviewText = await running().innerText();
   assert.match(endPreviewText, /剩余 00:00/, 'end preview shows 00:00: ' + endPreviewText);
   await page.waitForTimeout(650);
@@ -377,7 +382,7 @@ try {
   assert.deepEqual(errors, []);
   return { grabbed, samples, released, later, engine: 'Chromium touch emulation (hasTouch); not iOS hardware' };
  });
- await check('custom-sleep-editor-live-preview-and-running-snapshot', async () => {
+ await check('custom-sleep-editor-live-preview-and-immediate-edits', async () => {
   const { page, errors } = await setup(); await begin(page);
   await (await control(page, '睡眠定时器')).click();
   await page.getByRole('combobox').selectOption('custom');
@@ -392,16 +397,17 @@ try {
   const running = await active.getAttribute('d');
   assert.equal(running, await preview.getAttribute('d'));
   await hold.fill('70');
-  assert.equal(await active.getAttribute('d'), running, 'edits must not replace running curve');
-  assert.notEqual(await preview.getAttribute('d'), running);
+  const edited = await preview.getAttribute('d');
+  assert.equal(await active.getAttribute('d'), edited, 'edits apply to the running curve immediately');
+  assert.notEqual(edited, running);
   await editor.getByRole('button', { name: '恢复默认参数', exact: true }).click();
-  assert.equal(await active.getAttribute('d'), running);
   assert.equal(await hold.inputValue(), '30');
-  await page.getByRole('button', { name: '15分', exact: true }).click();
   assert.equal(await active.getAttribute('d'), await preview.getAttribute('d'));
   assert.notEqual(await active.getAttribute('d'), running);
+  await page.getByRole('button', { name: '15分', exact: true }).click();
+  assert.equal(await active.getAttribute('d'), await preview.getAttribute('d'));
   assert.equal((await audioState(page)).paused, false);
-  assert.deepEqual(errors, []); return { controls: 4, nextRunIsolated: true, restartApplies: true };
+  assert.deepEqual(errors, []); return { controls: 4, immediateEdits: true, restartKeepsParams: true };
  });
  await check('refresh-preserves-playing-queue-and-reload-confirmation', async () => {
   const { page, errors } = await setup(); await begin(page);

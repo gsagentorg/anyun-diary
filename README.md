@@ -90,11 +90,11 @@ SvelteKit 2（Svelte 5 runes）+ Vite 7 + Tailwind CSS 4 + lucide-svelte；支�
 仓库根的 `Dockerfile` 多阶段构建 adapter-node 镜像（构建阶段装全量依赖并执行 `pnpm run build`，运行阶段只带生产依赖）：
 
 ```bash
-docker build -t anyun-diary --build-arg PUBLIC_LIVE_ROOM_ID=YOUR-ROOM-ID .
+docker build -t anyun-diary .
 docker run --rm -p 3000:3000 --env-file .env anyun-diary
 ```
 
-`PUBLIC_LIVE_ROOM_ID` 在 `$env/static/public` 中，必须在构建期通过 build arg 传入；其余 `PUBLIC_*` 与存储配置在运行时从环境读取（见 `.env.example`）。监听地址由 `HOST` / `PORT` 控制，默认 `0.0.0.0:3000`。`main` 分支推送时 CI 构建 linux/amd64 与 linux/arm64 镜像并合成多架构 `sha-<7>`、`main` 标签。
+`PUBLIC_*`（含 `PUBLIC_LIVE_ROOM_ID`）与存储配置均在运行时从环境读取（见 `.env.example`）。监听地址由 `HOST` / `PORT` 控制，默认 `0.0.0.0:3000`。`main` 分支推送时 CI 构建 linux/amd64 与 linux/arm64 镜像并合成多架构 `sha-<7>`、`main` 标签。
 
 本地 pnpm run dev；生产先 pnpm run build，再由已有服务管理器发布。端口、域名、隧道及具体 unit 属私有部署配置，不在此固化。不要照抄旧 RUNBOOK 的数据命令，不在测试时重启服务或发布真实存储。
 

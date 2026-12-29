@@ -127,8 +127,6 @@ jobs:
           platforms: linux/amd64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            PUBLIC_LIVE_ROOM_ID=${{ vars.PUBLIC_LIVE_ROOM_ID }}
           push: true
           provenance: false
           sbom: false
@@ -169,8 +167,6 @@ jobs:
           platforms: linux/arm64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            PUBLIC_LIVE_ROOM_ID=${{ vars.PUBLIC_LIVE_ROOM_ID }}
           push: true
           provenance: false
           sbom: false
@@ -229,6 +225,6 @@ jobs:
       - uses: gsmainagent/mcsm-restart-action@v1
         with:
           panel-url: ${{ secrets.MCSM_BCW2_TOP_BASE_URL }}
-          daemon-id: ${{ vars.ANYUN_DIARY_NODE_ID }}
-          instance-id: ${{ vars.ANYUN_DIARY_INSTANCE_ID }}
+          daemon-id: ${{ secrets.ANYUN_DIARY_NODE_ID }}
+          instance-id: ${{ secrets.ANYUN_DIARY_INSTANCE_ID }}
           api-key: ${{ secrets.MCSM_BCW2_TOP_KEY }}

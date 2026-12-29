@@ -11,9 +11,6 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
 COPY . .
-# PUBLIC_LIVE_ROOM_ID is imported from $env/static/public, so it must be present at build time.
-ARG PUBLIC_LIVE_ROOM_ID=
-ENV PUBLIC_LIVE_ROOM_ID=$PUBLIC_LIVE_ROOM_ID
 RUN pnpm run build
 
 # Install only production dependencies for the runtime image.

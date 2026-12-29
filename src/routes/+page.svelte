@@ -5,7 +5,7 @@ import {player,setPlayerCatalog} from '$lib/player.svelte.ts';
 import {backend,initBackend,fetchIndex,recoverCatalog,loadMonth,currentMonthId,isNativeApp,apiBase} from '$lib/backend.svelte';
 import {browseWindow} from '$lib/supply.js';
 import {theme,toggleTheme} from '$lib/theme.svelte.ts';
-import * as publicEnv from '$env/static/public';
+import { env as publicEnv } from '$env/dynamic/public';
 import Chip from '$lib/components/Chip.svelte';
 import RefreshMenu from '$lib/components/RefreshMenu.svelte';
 import BrandImage from '$lib/components/BrandImage.svelte';

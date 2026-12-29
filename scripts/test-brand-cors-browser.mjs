@@ -15,8 +15,8 @@
  *   WS_MODULE=file:///home/user/.openclaw/extensions/systemone/node_modules/ws/index.js \
  *   pnpm run test:brand:cors
  *
- * 脚本默认先以 PUBLIC_LIVE_ROOM_ID=1 构建（封面在直播间区块里，构建期开关）；
- * 设 BRAND_TEST_SKIP_BUILD=1 可复用现有 build/（前提是同样带 PUBLIC_LIVE_ROOM_ID=1）。
+ * 脚本默认先构建；应用子进程运行时带 PUBLIC_LIVE_ROOM_ID=1（直播区块开关在运行时读取）。
+ * 设 BRAND_TEST_SKIP_BUILD=1 可复用现有 build/。
  * 只服务 127.0.0.1，不访问任何外部地址；图片源故意不返回 Access-Control-Allow-Origin。
  */
 import assert from "node:assert/strict";
@@ -162,7 +162,7 @@ const imageOrigin = "http://127.0.0.1:" + imageServer.address().port;
 if (process.env.BRAND_TEST_SKIP_BUILD !== "1") {
   const build = spawnSync("pnpm", ["run", "build"], {
     cwd: root,
-    env: { ...process.env, PUBLIC_LIVE_ROOM_ID: "1" },
+    env: { ...process.env },
     encoding: "utf8",
   });
   if (build.status !== 0) {
@@ -198,7 +198,7 @@ function startApp({ publicBrandBase, live }) {
     "});",
     "server.listen(0, '127.0.0.1', () => console.log('PORT ' + server.address().port));",
   ].join("\n");
-  const env = { ...process.env };
+  const env = { ...process.env, PUBLIC_LIVE_ROOM_ID: "1" };
   delete env.PUBLIC_BRAND_BASE;
   if (publicBrandBase) env.PUBLIC_BRAND_BASE = publicBrandBase;
   const child = spawn(

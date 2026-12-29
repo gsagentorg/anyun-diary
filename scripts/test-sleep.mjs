@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { sleepGain, sleepCurvePath, sleepCurvePoint, sleepProgress, sleepStage, sleepSecondsFromHandle, sleepMinutesFromHandle, sleepSeekProgress, sleepSeekLimit, sleepTrackHit, SLEEP_MODES, SLEEP_TRACK_HALF_WIDTH, isSleepMode, MIN_SLEEP_SECONDS, MIN_SLEEP_MINUTES } from '../src/lib/sleep-curves.ts';
+import { sleepGain, sleepCurvePath, sleepCurvePoint, sleepStage, sleepSeekProgress, sleepTrackHit, SLEEP_MODES, SLEEP_TRACK_HALF_WIDTH, SLEEP_DRAG_DEAD_ZONE, isSleepMode } from '../src/lib/sleep-curves.ts';
 import { SleepAudio } from '../src/lib/sleep-audio.ts';
 let checks = 0;
 function ok(value, message) { assert.ok(value, message); checks++; }
@@ -76,8 +76,8 @@ ok(sleepTrackHit(60, 90, 40), 'custom half width honoured');
 ok(SLEEP_TRACK_HALF_WIDTH * 2 >= 26, 'hit band is wider than a dot');
 ok(sleepSeekProgress(90) === 0.5 && sleepSeekProgress(-10) === 0 && sleepSeekProgress(999) === 1, 'seek progress from curve x');
 ok(sleepSeekProgress(NaN) === 0, 'invalid seek x maps to start');
-ok(sleepSeekLimit(60) === 0 && Math.abs(sleepSeekLimit(600) - 0.9) < 1e-12, 'seek limit keeps one minute');
-ok(sleepSeekLimit(0) === 0 && sleepSeekLimit(NaN) === 0, 'seek limit safe on empty timers');
+ok(sleepSeekProgress(180) === 1 && sleepSeekProgress(90) === 0.5 && sleepSeekProgress(0) === 0, 'seek progress maps the axis ends exactly');
+ok(SLEEP_DRAG_DEAD_ZONE > 0 && SLEEP_DRAG_DEAD_ZONE <= 0.02, 'drag dead zone swallows sub-pixel jitter only');
 
 // Position and stage indicators share the exact geometry of the preview curve.
 for (const { id } of SLEEP_MODES) {
@@ -87,12 +87,6 @@ for (const { id } of SLEEP_MODES) {
 }
 ok(sleepCurvePoint('gentle', -1).x === 0 && sleepCurvePoint('gentle', 2).x === 180, 'marker position clamped');
 ok(sleepCurvePoint('gentle', NaN).y === 4, 'invalid marker position starts safely');
-ok(sleepProgress(1800000, 1800) === 0, 'countdown start position');
-ok(sleepProgress(1800000, 900) === 0.5, 'countdown half position');
-ok(sleepProgress(1800000, 1620) === 0.1, 'ten-percent position avoids cancellation rounding');
-ok(sleepProgress(1800000, 0) === 1 && sleepProgress(1800000, -10) === 1, 'countdown end clamped');
-ok(sleepProgress(1800000, 1900) === 0, 'countdown early value clamped');
-ok(sleepProgress(0, 0) === 0 && sleepProgress(NaN, 2) === 0 && sleepProgress(1000, NaN) === 0, 'invalid or inactive duration safe');
 ok(sleepStage('late', 0.65) === '保持音量' && sleepStage('late', 2 / 3) === '渐弱中', 'late hold-to-fade boundary');
 ok(sleepStage('companion', 0.249) === '降至轻声' && sleepStage('companion', 0.25) === '轻声尾段', 'companion early-to-tail boundary');
 ok(sleepStage('gentle', 0.1) === '缓慢起步' && sleepStage('gentle', 0.5) === '渐弱中', 'gentle start and middle stages');
@@ -141,7 +135,7 @@ globalThis.window = { localStorage: { getItem: (k) => storage.get(k) ?? null, se
 globalThis.document = { visibilityState: 'visible', addEventListener() {} };
 Object.defineProperty(globalThis, 'navigator', { value: { mediaSession: { setActionHandler() {}, setPositionState() {} } }, configurable: true });
 globalThis.MediaMetadata = class {};
-const { sleep, player, startSleep, cancelSleep, seekSleepProgress, adjustSleepEnd, syncSleep, getAudio, setSleepPreset, initSleep, onTrackEnded, step } = await import('../src/lib/player.svelte.ts');
+const { sleep, player, startSleep, cancelSleep, seekSleepProgress, syncSleep, getAudio, setSleepPreset, initSleep, onTrackEnded, step } = await import('../src/lib/player.svelte.ts');
 const settle = async () => { await Promise.resolve(); await Promise.resolve(); };
 setSleepPreset('gentle');
 ok(storage.get('anyun-sleep-preset-v1') === 'gentle', 'preset persisted');
@@ -158,8 +152,11 @@ ok(curves.at(-1).values[0] === 1 && curves.at(-1).values.at(-1) === 0, 'schedule
 now += 900000; syncSleep();
 ok(sleep.until === deadline && sleep.remaining === 900, 'catch-up uses elapsed wall time');
 ok(Math.abs(curves.at(-1).values[0] - sleepGain('gentle', 0.5)) < 1e-6, 'foreground reschedules from current gain');
+const beforeLate = curves.length;
 setSleepPreset('late');
-ok(sleep.mode === 'gentle', 'next selection does not mutate running curve');
+ok(sleep.preset === 'late' && sleep.until === deadline, 'preset change applies immediately without moving the deadline');
+ok(curves.length > beforeLate, 'preset change re-ticks the running curve');
+setSleepPreset('gentle');
 getAudio().pause(); await getAudio().play();
 ok(sleep.until === deadline, 'pause/play do not restart countdown');
 player.playlist = [0, 1].map(i => ({ queueEntryId: 'sleep-entry-' + i, audio: { id: 'sleep-audio-' + i, file: 'sleep-' + i + '.opus', opus: 'sleep-' + i + '.opus', title: 'Sleep fixture ' + i, startAt: 1794000000 + i * 60, duration: 60, monthId: '2026-11', lyrics: [] } }));
@@ -196,19 +193,22 @@ cancelSleep();
 ok(param.value === 1 && getAudio().volume === 0.7, 'cancel from a mid-fade restores normal volume');
 ok(sleep.fired === false && sleep.remaining === 0, 'cancel is not an expiry and clears the countdown');
 setSleepPreset('cliff'); startSleep(1); await settle();
-ok(sleep.mode === 'cliff' && sleep.fired === false, 'restart after expiry applies the newly selected preset');
+ok(sleep.preset === 'cliff' && sleep.fired === false, 'restart after expiry applies the newly selected preset');
 ok(sleep.progress === 0 && Math.abs(curves.at(-1).values[0] - 1) < 1e-9, 'restart schedules the new plan from unity');
 cancelSleep();
 ok(sleep.until === null && param.value === 1, 'restart block leaves no active timer');
 startSleep(2); await settle(); const existing = sleep.until;
-for (const invalid of [NaN, Infinity, -1, 0, 601]) startSleep(invalid);
+for (const invalid of [NaN, Infinity, -1, 0]) startSleep(invalid);
 ok(sleep.until === existing, 'invalid input does not destroy active timer');
+startSleep(601); await settle();
+ok(sleep.plannedSeconds === 601 * 60, 'no 600-minute cap');
+startSleep(2); await settle();
 startSleep(null, true);
 ok(sleep.afterTrack && sleep.until === null, 'after-track has no fade');
 onTrackEnded();
 ok(sleep.fired && !sleep.afterTrack && getAudio().paused, 'after-track ends without next song');
 setSleepPreset('off'); startSleep(1); await settle();
-ok(sleep.mode === 'off' && param.value === 1, 'hard stop mode leaves gain alone');
+ok(sleep.preset === 'off' && param.value === 1, 'hard stop mode leaves gain alone');
 cancelSleep();
 setSleepPreset('gentle'); startSleep(1); await settle();
 now = sleep.until;
@@ -259,38 +259,26 @@ const pending = new SleepAudio(new AudioStub());
 const before = graphCount;
 const preparation = pending.prepare(); pending.restore(); release(); await preparation;
 ok(graphCount === before, 'cancelled async preparation does not route audio');
-// Fade-curve handle: horizontal drag rescales the time axis, shape unchanged.
-ok(sleepSecondsFromHandle(0, 1800) === 1800, 'handle: left edge keeps full duration');
-ok(sleepSecondsFromHandle(180, 1800) === MIN_SLEEP_SECONDS, 'handle: right edge floors at 60s');
-ok(sleepSecondsFromHandle(90, 1800) === 900, 'handle: halfway is half the time');
-ok(sleepSecondsFromHandle(179.9, 1800) === 60, 'handle: near-right still floors at 60s');
-ok(sleepSecondsFromHandle(-20, 1800) === 1800 && sleepSecondsFromHandle(400, 1800) === 60, 'handle: out-of-range input clamped');
-ok(sleepSecondsFromHandle(NaN, 1800) === 1800, 'handle: invalid coordinate keeps full duration');
-ok(sleepSecondsFromHandle(90, 0) === 60 && sleepSecondsFromHandle(90, NaN) === 60, 'handle: invalid duration falls back to the 60s floor');
-ok(sleepMinutesFromHandle(0, 15) === 15, 'preview handle: full tier');
-ok(sleepMinutesFromHandle(90, 15) === 8, 'preview handle: rounds to whole minutes');
-ok(sleepMinutesFromHandle(45, 15) === 11, 'preview handle: rounds half down-to-nearest');
-ok(sleepMinutesFromHandle(180, 15) === MIN_SLEEP_MINUTES, 'preview handle: one-minute floor');
-ok(sleepMinutesFromHandle(NaN, 15) === 15 && sleepMinutesFromHandle(90, 0) === 1, 'preview handle: invalid input safe');
-
-// Running timer: dragging the end keeps started/preset/mode and re-arms automation.
+// Running timer: seeking keeps the planned window and re-arms automation.
 setSleepPreset('gentle'); startSleep(30); await settle();
-const dragStart = sleep.until;
-const dragStartedAt = sleep.started;
-const beforeDragCurve = curves.length;
-now = dragStart - 600000; syncSleep();
-ok(sleep.remaining === 600, 'drag baseline: ten minutes left');
-adjustSleepEnd(300);
-ok(sleep.until === now + 300000 && sleep.remaining === 300, 'drag shortens wall-clock deadline');
-ok(sleep.started === dragStartedAt && sleep.mode === 'gentle', 'drag preserves started/preset/mode semantics');
-ok(sleep.fired === false, 'drag clears a fired flag');
-ok(curves.length > beforeDragCurve, 'drag reschedules native automation');
-const dragProgress = (now - dragStartedAt) / (sleep.until - dragStartedAt);
-ok(Math.abs(curves.at(-1).values[0] - sleepGain('gentle', dragProgress)) < 1e-6, 'drag reschedule starts from current gain');
-adjustSleepEnd(5);
-ok(sleep.remaining === MIN_SLEEP_SECONDS && sleep.until === now + 60000, 'drag never goes below the 60s floor');
-adjustSleepEnd(NaN);
-ok(sleep.remaining === MIN_SLEEP_SECONDS, 'invalid drag distance ignored');
+const startedAt = sleep.started;
+const beforeSeekCurve = curves.length;
+now = sleep.until - 600000; syncSleep();
+ok(sleep.remaining === 600, 'seek baseline: ten minutes left');
+seekSleepProgress(0.5);
+ok(sleep.plannedSeconds === 1800 && sleep.remaining === 900, 'seek moves to the middle of the planned window');
+ok(sleep.until - sleep.started === 1800000, 'seek keeps the planned duration');
+ok(sleep.fired === false, 'seek clears a fired flag');
+ok(curves.length > beforeSeekCurve, 'seek reschedules automation');
+ok(Math.abs(curves.at(-1).values[0] - sleepGain('gentle', 0.5)) < 1e-6, 'seek reschedule starts from the new phase');
+// 预设立即生效：运行中切换方式不改时间轴，只换曲线。
+const phase = sleep.progress;
+const beforePresetCurve = curves.length;
+setSleepPreset('late');
+ok(sleep.preset === 'late', 'preset change applies immediately');
+ok(Math.abs(sleep.progress - phase) < 1e-9, 'preset change keeps the phase');
+ok(curves.length > beforePresetCurve && Math.abs(curves.at(-1).values[0] - sleepGain('late', phase)) < 1e-6, 'preset change re-ticks the running curve');
+setSleepPreset('gentle');
 cancelSleep();
 ok(sleep.plannedSeconds === 0 && sleep.until === null, 'cancel clears the planned window');
 
@@ -300,13 +288,15 @@ ok(sleep.plannedSeconds === 900 && sleep.remaining === 450, '15-minute halfway r
 ok(sleep.progress === 0.5 && sleep.until - sleep.started === 900000, 'point and time share stable duration');
 ok(Math.abs(curves.at(-1).values[0] - sleepGain('gentle', 0.5)) < 1e-6, 'audio uses exact dot phase');
 seekSleepProgress(0.95);
-ok(sleep.remaining === MIN_SLEEP_SECONDS && Math.abs(sleep.progress - (1 - MIN_SLEEP_SECONDS / 900)) < 1e-9, 'drag stops at the one-minute floor');
+ok(sleep.remaining === 45 && sleep.progress === 0.95, 'seek below one minute applies exactly');
 seekSleepProgress(0.25);
 ok(sleep.remaining === 675 && sleep.progress === 0.25, 'backwards seek restores earlier phase');
-seekSleepProgress(1);
-ok(sleep.until !== null && !sleep.fired && sleep.remaining === MIN_SLEEP_SECONDS, 'dragging to the end still leaves a minute (stop = cancel button)');
+seekSleepProgress(0.9);
+ok(sleep.remaining === 90 && sleep.progress === 0.9, 'seek above 90% applies');
 seekSleepProgress(NaN);
-ok(sleep.until !== null && sleep.remaining === MIN_SLEEP_SECONDS, 'invalid seek input leaves the timer untouched');
+ok(sleep.until !== null && sleep.remaining === 90, 'invalid seek input leaves the timer untouched');
+seekSleepProgress(1);
+ok(sleep.fired && sleep.until === null, 'dragging to the end ends the timer naturally');
 cancelSleep();
 ok(sleep.until === null, 'cancel clears the dragged timer');
 console.log(`sleep: ${checks} checks passed`);

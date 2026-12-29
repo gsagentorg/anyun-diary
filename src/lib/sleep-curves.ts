@@ -109,17 +109,12 @@ export function sleepCurvePath(mode: SleepMode, custom?: SleepCustomParameters):
 /** Curve plot width in the shared 188-wide viewBox. */
 export const SLEEP_CURVE_WIDTH = 180;
 /** Curve width in the shared SVG viewBox (legacy alias used by the handle helpers). */
-export const SLEEP_AXIS_WIDTH = SLEEP_CURVE_WIDTH;
 /**
  * Half-width of the drag track in viewBox units. The whole vertical line is the hit area
  * (≈44 px tall × ≈26 px wide in viewBox units; ≈42 px wide on a phone), because a
  * dot-sized target is unreliable on iOS.
  */
 export const SLEEP_TRACK_HALF_WIDTH = 13;
-/** Minimum remaining time so a drag near the right edge cannot stop playback instantly.
- * Literal rather than `MIN_SLEEP_SECONDS` to keep module-init order independent. */
-export const SLEEP_MIN_REMAINING_SECONDS = 60;
-
 /** Clamp a point on the curve axis to the plotted range. */
 export function clampCurveX(x: number): number {
   return Number.isFinite(x) ? Math.max(0, Math.min(SLEEP_CURVE_WIDTH, x)) : 0;
@@ -134,38 +129,13 @@ export function sleepTrackHit(pointerX: number, handleX: number, halfWidth = SLE
   const half = Number.isFinite(halfWidth) && halfWidth > 0 ? halfWidth : SLEEP_TRACK_HALF_WIDTH;
   return Math.abs(pointerX - handleX) <= half;
 }
-/** Progress a drag may reach without dropping below the minimum remaining time. */
-export function sleepSeekLimit(plannedSeconds: number): number {
-  if (!Number.isFinite(plannedSeconds) || plannedSeconds <= 0) return 0;
-  return Math.max(0, 1 - Math.min(plannedSeconds, SLEEP_MIN_REMAINING_SECONDS) / plannedSeconds);
-}
-/** A dragged end may never shorten the timer below one minute. */
-export const MIN_SLEEP_SECONDS = 60;
-export const MIN_SLEEP_MINUTES = 1;
-
 /**
- * Drag handle to remaining seconds. `x` is the owner's axis coordinate
- * (0 = full length, 180 = no time left); the UI passes `180 - handleX`
- * so the right-end handle still reads left-to-right as "shorter".
+ * Jitter dead zone for an active drag, in progress units (2 of 180 viewBox units ≈ 3 px on a
+ * phone). A resting finger still reports sub-pixel pointer moves; without the dead zone the
+ * handle and the derived countdown wobble between neighbouring values as the finger is held.
+ * Deliberate slow drags move far beyond it.
  */
-export function sleepSecondsFromHandle(x: number, totalSeconds: number): number {
-  const distance = Number.isFinite(x) ? Math.max(0, Math.min(SLEEP_AXIS_WIDTH, x)) : 0;
-  const base = Number.isFinite(totalSeconds) && totalSeconds > 0 ? totalSeconds : 0;
-  return Math.max(MIN_SLEEP_SECONDS, Math.round((1 - distance / SLEEP_AXIS_WIDTH) * base));
-}
-
-/** Preview-mode counterpart: whole minutes, never below one. */
-export function sleepMinutesFromHandle(x: number, totalMinutes: number): number {
-  const distance = Number.isFinite(x) ? Math.max(0, Math.min(SLEEP_AXIS_WIDTH, x)) : 0;
-  const base = Number.isFinite(totalMinutes) && totalMinutes > 0 ? totalMinutes : 0;
-  return Math.max(MIN_SLEEP_MINUTES, Math.round((1 - distance / SLEEP_AXIS_WIDTH) * base));
-}
-
-/** Uses the existing countdown tick; no second clock or timer to drift. */
-export function sleepProgress(totalMs: number, remainingSeconds: number): number {
-  if (!Number.isFinite(totalMs) || totalMs <= 0 || !Number.isFinite(remainingSeconds)) return 0;
-  return Math.max(0, Math.min(1, (totalMs - remainingSeconds * 1000) / totalMs));
-}
+export const SLEEP_DRAG_DEAD_ZONE = 0.01;
 export function sleepStage(mode: SleepMode, progress: number, custom?: SleepCustomParameters): string {
   const t = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
   if (t >= 1) return '已结束';

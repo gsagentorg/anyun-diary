@@ -16,7 +16,7 @@ export function setPlayerCatalog(audios: DiaryAudio[]) {
 import { trackKeyOf, pickShuffleIndex, shuffleAvoidIdx, peekShuffleNext, peekShufflePrev } from './playlist-core';
 import { hasLyrics, lyricsFingerprint, lyricDisplayIndexAt, sameTimeGroupBounds } from './lyrics';
 import { SleepAudio } from './sleep-audio';
-import { DEFAULT_SLEEP_CUSTOM, SLEEP_CUSTOM_VERSION, parseSleepCustom, sleepCustomSnapshot, validateSleepCustom, type SleepCustomParameters, isSleepMode, MIN_SLEEP_SECONDS, sleepSeekLimit, type SleepMode } from './sleep-curves';
+import { DEFAULT_SLEEP_CUSTOM, SLEEP_CUSTOM_VERSION, parseSleepCustom, sleepCustomSnapshot, validateSleepCustom, type SleepCustomParameters, isSleepMode, type SleepMode } from './sleep-curves';
 import { nextPlayMode, isPlayMode, type PlayMode } from './play-mode';
 
 export type { Track };
@@ -35,7 +35,7 @@ function nativeConfig() {
     pos: player.track ? player.pos : -1, shuffle: player.mode === 'random', skipSame: player.shuffleSkipSameTitle,
     repeatOne: player.mode === 'repeat-one',
     history: [...player.history], redo: [...player.shuffleRedo], played: [...player.playedTitles], rate: player.playbackRate,
-    sleepRevision: nativeSleepRevision, sleepUntil: sleep.until, sleepStarted: sleep.started, sleepMode: sleep.mode, sleepCustom: { ...sleep.activeCustom }, sleepCustomVersion: SLEEP_CUSTOM_VERSION, afterTrack: sleep.afterTrack,
+    sleepRevision: nativeSleepRevision, sleepUntil: sleep.until, sleepStarted: sleep.started, sleepMode: sleep.preset, sleepCustom: { ...sleep.custom }, sleepCustomVersion: SLEEP_CUSTOM_VERSION, afterTrack: sleep.afterTrack,
   };
 }
 function applyNativeState(state: NativeState) {
@@ -74,16 +74,23 @@ function applyNativeState(state: NativeState) {
     else if (player.mode === 'random') player.mode = 'sequential';
     player.playbackRate = state.rate; player.playing = state.playing; player.loading = state.loading;
     player.error = state.error;
-    nativeSleepRevision = state.sleepRevision ?? '';
-    sleep.until = state.sleepUntil; sleep.started = state.sleepStarted; sleep.afterTrack = state.afterTrack;
-    if (isSleepMode(state.sleepMode)) sleep.mode = state.sleepMode;
-    sleep.activeCustom = state.sleepCustomVersion === SLEEP_CUSTOM_VERSION ? sleepCustomSnapshot(state.sleepCustom) : { ...DEFAULT_SLEEP_CUSTOM };
-    sleep.fired = state.sleepFired;
-    if (sleep.until != null && sleep.started != null) {
-      sleep.plannedSeconds ||= Math.ceil((sleep.until - sleep.started) / 1000);
-      sleep.remaining = Math.max(0, Math.ceil((sleep.until - Date.now()) / 1000));
-      sleep.progress = Math.max(0, Math.min(1, (Date.now() - sleep.started) / (sleep.until - sleep.started)));
-    } else { sleep.remaining = 0; sleep.plannedSeconds = 0; clearSleepTimer(); }
+    // 只有原生回声的 revision 与最近一次下发（syncNativeSleep）一致，快照里的睡眠时间轴
+    // 才代表当前意图；旧 revision 的进度事件会把刚拖动好的 until/started 覆盖回旧值
+    // （外部表现：拖动中倒计时在旧值/新值之间跳、松手回弹）。空 revision = 启动时尚未下发，
+    // 采纳原生恢复的快照。
+    const sleepRevision = state.sleepRevision ?? '';
+    if (!nativeSleepRevision || sleepRevision === nativeSleepRevision) {
+      nativeSleepRevision = sleepRevision;
+      const until = state.sleepUntil, started = state.sleepStarted;
+      sleep.started = started;
+      sleep.plannedSeconds = until != null && started != null ? Math.max(0, Math.round((until - started) / 1000)) : 0;
+      sleep.now = Date.now();
+      sleep.afterTrack = state.afterTrack;
+      if (isSleepMode(state.sleepMode)) sleep.preset = state.sleepMode;
+      sleep.custom = state.sleepCustomVersion === SLEEP_CUSTOM_VERSION ? sleepCustomSnapshot(state.sleepCustom) : { ...DEFAULT_SLEEP_CUSTOM };
+      sleep.fired = state.sleepFired;
+      if (sleep.until == null) clearSleepTimer();
+    }
   } finally { applyingNativeState = false; }
 }
 function syncNativeSleep() {
@@ -942,23 +949,38 @@ export function getAudio(): HTMLAudioElement {
   return ensureAudio();
 }
 
-/** 睡眠定时器：墙钟截止时间跨切歌/暂停不重置；Web 只记忆下一次计划；原生恢复运行快照及墙钟截止时间。 */
+/**
+ * 睡眠定时器：只存源字段（started、计划时长）与界面状态；until/remaining/progress
+ * 一律由她们即时推导（getter），避免并存的多份值彼此过期或不一致。
+ * 墙钟截止时间跨切歌/暂停不重置；Web 只记忆下一次计划；原生恢复运行快照及墙钟截止时间。
+ */
 export const sleep = $state<{
-  until: number | null;
   started: number | null;
+  plannedSeconds: number;
+  now: number;
   afterTrack: boolean;
-  remaining: number;
-  progress: number;
-  plannedSeconds: number; // 本次定时原始总时长：曲线手柄按它换算剩余比例
   fired: boolean;
   preset: SleepMode;
-  mode: SleepMode; // 本次已启动的方式，和下一次选择分开
-  custom: SleepCustomParameters; // Editable next-start plan only.
-  activeCustom: SleepCustomParameters; // Detached running snapshot.
+  custom: SleepCustomParameters;
   supportsCustomSleep: boolean | null;
   notice: string | null;
-}>({ until: null, started: null, afterTrack: false, remaining: 0, progress: 0, plannedSeconds: 0,
-  fired: false, preset: 'gentle', mode: 'gentle', custom: { ...DEFAULT_SLEEP_CUSTOM }, activeCustom: { ...DEFAULT_SLEEP_CUSTOM }, supportsCustomSleep: null, notice: null });
+  readonly until: number | null;
+  readonly remaining: number;
+  readonly progress: number;
+}>({
+  started: null, plannedSeconds: 0, now: 0, afterTrack: false, fired: false,
+  preset: 'gentle', custom: { ...DEFAULT_SLEEP_CUSTOM }, supportsCustomSleep: null, notice: null,
+  get until() { return this.started == null ? null : this.started + this.plannedSeconds * 1000; },
+  get remaining() {
+    const until = this.until;
+    return until == null ? 0 : Math.max(0, Math.ceil((until - this.now) / 1000));
+  },
+  get progress() {
+    const until = this.until;
+    if (until == null || this.started == null || until <= this.started) return 0;
+    return Math.max(0, Math.min(1, (this.now - this.started) / (until - this.started)));
+  },
+});
 
 const SLEEP_CUSTOM_KEY = 'anyun-sleep-custom-v1';
 const SLEEP_PRESET_KEY = 'anyun-sleep-preset-v1';
@@ -971,18 +993,24 @@ export function initSleep() {
   try { sleep.custom = parseSleepCustom(window.localStorage.getItem(SLEEP_CUSTOM_KEY)); }
   catch { sleep.custom = { ...DEFAULT_SLEEP_CUSTOM }; }
 }
-export function setSleepPreset(mode: SleepMode) {
-  if (!isSleepMode(mode)) return;
-  sleep.preset = mode;
-  try { window.localStorage.setItem(SLEEP_PRESET_KEY, mode); } catch { /* SSR/storage denied */ }
-}
 /** Missing capability means old shell (or bootstrap pending), never assume support. */
 export function canStartCustomSleep() { return !usesNativeAudio() || sleep.supportsCustomSleep === true; }
+export function setSleepPreset(mode: SleepMode) {
+  if (!isSleepMode(mode)) return;
+  if (mode === 'custom' && !canStartCustomSleep()) {
+    sleep.notice = '当前 App 壳尚未确认支持自定义睡眠曲线，请更新原生 App；原有预设仍可使用。';
+    return;
+  }
+  sleep.preset = mode;
+  try { window.localStorage.setItem(SLEEP_PRESET_KEY, mode); } catch { /* SSR/storage denied */ }
+  applySleepPlanChange();
+}
 export function setSleepCustom(value: unknown) {
   const parameters = validateSleepCustom(value);
   if (!parameters) return false;
   sleep.custom = parameters;
   try { window.localStorage.setItem(SLEEP_CUSTOM_KEY, JSON.stringify({ version: SLEEP_CUSTOM_VERSION, parameters })); } catch { /* Optional storage. */ }
+  applySleepPlanChange();
   return true;
 }
 export function resetSleepCustom() { setSleepCustom({ ...DEFAULT_SLEEP_CUSTOM }); }
@@ -990,22 +1018,31 @@ function sleepAudio() {
   return gAudio.__anyunSleepAudio ??= new SleepAudio(ensureAudio());
 }
 
+/** 运行中改了预设/自定义参数：立即按新曲线重排当前相位的声音，并同步给原生壳。 */
+function applySleepPlanChange() {
+  if (sleep.until == null || sleep.started == null) return;
+  const now = Date.now();
+  sleep.now = now;
+  if (!usesNativeAudio()) {
+    if (sleep.preset === 'off') gAudio.__anyunSleepAudio?.restore();
+    else {
+      sleepAudio().tick(sleep.preset, sleep.progress, sleep.custom);
+      sleepAudio().schedule(sleep.preset, sleep.started, sleep.until, now, sleep.custom);
+    }
+  }
+  syncNativeSleep();
+}
+
 /** Public for deterministic clock tests and foreground recovery. */
 export function syncSleep(now = Date.now(), reschedule = true) {
-  if (usesNativeAudio()) {
-    if (sleep.until != null && sleep.started != null) {
-      sleep.remaining = Math.max(0, Math.ceil((sleep.until - now) / 1000));
-      sleep.progress = Math.max(0, Math.min(1, (now - sleep.started) / (sleep.until - sleep.started)));
-    }
-    return;
-  }
-  if (sleep.until == null || sleep.started == null) return;
-  sleep.progress = Math.max(0, Math.min(1, (now - sleep.started) / (sleep.until - sleep.started)));
-  sleep.remaining = Math.max(0, Math.ceil((sleep.until - now) / 1000));
-  if (now >= sleep.until) { stopForSleep(); return; }
-  if (sleep.mode !== 'off') {
-    sleepAudio().tick(sleep.mode, sleep.progress, sleep.activeCustom);
-    if (reschedule) sleepAudio().schedule(sleep.mode, sleep.started, sleep.until, now, sleep.activeCustom);
+  sleep.now = now;
+  const until = sleep.until;
+  if (until == null || sleep.started == null) return;
+  if (usesNativeAudio()) return; // 原生侧负责增益与到期；这里只维持推导时钟
+  if (now >= until) { stopForSleep(); return; }
+  if (sleep.preset !== 'off') {
+    sleepAudio().tick(sleep.preset, sleep.progress, sleep.custom);
+    if (reschedule) sleepAudio().schedule(sleep.preset, sleep.started, until, now, sleep.custom);
   }
 }
 gAudio.__anyunSyncSleep = () => syncSleep();
@@ -1022,7 +1059,7 @@ function clearSleepTimer() {
 
 /** Click handler calls prepare before yielding, preserving the audio user gesture. */
 export function startSleep(minutes: number | null, afterTrack = false) {
-  if (!afterTrack && (minutes == null || !Number.isFinite(minutes) || minutes <= 0 || minutes > 600)) return;
+  if (!afterTrack && (minutes == null || !Number.isFinite(minutes) || minutes <= 0)) return;
   if (!afterTrack && sleep.preset === 'custom' && !canStartCustomSleep()) {
     sleep.notice = '当前 App 壳尚未确认支持自定义睡眠曲线，请更新原生 App；原有预设仍可使用。';
     return; // Preserve any existing timer; never silently substitute gentle.
@@ -1035,15 +1072,12 @@ export function startSleep(minutes: number | null, afterTrack = false) {
     syncNativeSleep();
     return;
   }
-  sleep.mode = sleep.preset;
-  sleep.activeCustom = sleepCustomSnapshot(sleep.custom);
-  sleep.progress = 0;
-  sleep.started = Date.now();
+  const now = Date.now();
+  sleep.started = now;
+  sleep.now = now;
   sleep.plannedSeconds = Math.ceil(minutes! * 60);
-  sleep.until = sleep.started + sleep.plannedSeconds * 1000;
-  sleep.remaining = sleep.plannedSeconds;
   const run = sleepRun;
-  if (!usesNativeAudio() && sleep.mode !== 'off') {
+  if (!usesNativeAudio() && sleep.preset !== 'off') {
     sleep.notice = '正在启用渐弱音频引擎…';
     void sleepAudio().prepare().then((notice) => {
       if (sleepRun !== run || sleep.until == null) return;
@@ -1055,32 +1089,16 @@ export function startSleep(minutes: number | null, afterTrack = false) {
   sleepTimer = setInterval(() => syncSleep(Date.now(), false), 100);
 }
 
-/**
- * 曲线手柄拖拽：只拉伸时间轴，保持 started / preset / mode 语义不变。
- * remainingSeconds 是「从现在起」的剩余秒数；重排 WebAudio 自动化并刷新 tick。
- */
-export function adjustSleepEnd(remainingSeconds: number) {
-  if (sleep.until == null || sleep.started == null) return;
-  if (!Number.isFinite(remainingSeconds)) return;
-  const seconds = Math.max(MIN_SLEEP_SECONDS, Math.round(remainingSeconds));
-  const now = Date.now();
-  sleep.fired = false;
-  sleep.until = now + seconds * 1000;
-  sleep.remaining = seconds;
-  syncSleep(now, true);
-  syncNativeSleep();
-}
-
 /** Seek the curve phase while preserving the selected total duration. */
 export function seekSleepProgress(progress: number) {
-  if (sleep.until == null || !Number.isFinite(progress)) return;
+  if (!Number.isFinite(progress) || sleep.until == null || sleep.started == null) return;
   const duration = sleep.plannedSeconds * 1000;
   if (!(duration > 0)) return;
-  // 拖动最多只能到剩 1 分钟：手一滑不应该直接把整晚的音乐停掉。
-  const t = Math.max(0, Math.min(sleepSeekLimit(sleep.plannedSeconds), progress));
+  // 不设下限：拖到最右端就是让定时器自然到期（拖动中不提交，见 Player 的 commitSleepDrag）。
+  const t = Math.max(0, Math.min(1, progress));
   const now = Date.now();
   sleep.started = now - t * duration;
-  sleep.until = sleep.started + duration;
+  sleep.now = now;
   syncSleep(now, true);
   syncNativeSleep();
 }
@@ -1090,11 +1108,10 @@ export function cancelSleep() {
   ++sleepRun;
   clearSleepTimer();
   gAudio.__anyunSleepAudio?.restore();
-  sleep.until = null;
   sleep.started = null;
-  sleep.afterTrack = false;
-  sleep.remaining = 0;
   sleep.plannedSeconds = 0;
+  sleep.afterTrack = false;
+  sleep.now = Date.now();
   sleep.notice = null;
   syncNativeSleep();
 }
@@ -1105,11 +1122,10 @@ function stopForSleep() {
   a.pause(); // Pause BEFORE restoring gain, so expiry never emits a loud fragment.
   clearSleepTimer();
   gAudio.__anyunSleepAudio?.restore(true);
-  sleep.until = null;
   sleep.started = null;
-  sleep.afterTrack = false;
-  sleep.remaining = 0;
   sleep.plannedSeconds = 0;
+  sleep.afterTrack = false;
+  sleep.now = Date.now();
   sleep.fired = true;
   setMediaPlaybackState('paused');
 }

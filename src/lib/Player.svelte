@@ -6,7 +6,7 @@
   import { fmtClockShort, dateCard } from './types';
   import { hasLyrics } from './lyrics';
   import { usesNativeAudio } from './native-audio';
-  import { SLEEP_MODES, SLEEP_CURVE_WIDTH, SLEEP_TRACK_HALF_WIDTH, SLEEP_MIN_REMAINING_SECONDS, clampCurveX, isSleepMode, sleepCurvePath, sleepCurvePoint, sleepProgress, sleepSeekLimit, sleepSeekProgress, sleepStage, sleepTrackHit } from './sleep-curves';
+  import { SLEEP_MODES, SLEEP_CURVE_WIDTH, SLEEP_TRACK_HALF_WIDTH, SLEEP_DRAG_DEAD_ZONE, clampCurveX, isSleepMode, sleepCurvePath, sleepCurvePoint, sleepSeekProgress, sleepStage, sleepTrackHit } from './sleep-curves';
   import { PLAY_MODES, playModeLabel } from './play-mode';
   import { Pause, Play, SkipBack, SkipForward, MoonStar, Shuffle, Repeat1, ListOrdered, ListMusic, Gauge, MoreVertical, Repeat, Filter } from 'lucide-svelte';
 
@@ -41,8 +41,10 @@
   // 睡眠曲线拖动：状态用普通变量，避免拖动中每帧触发响应式重算。
   let sleepDragActive = false;
   let sleepDragId = -1;
-  // 拖动中的本地进度：手势期间竖线/手柄只跟指针，定时器 tick 不得改写显示位置
-  // （否则手指没动线也会随时间漂走，下一次移动又被打回指针位置 = 回弹）。
+  // 拖动中的本地进度：手势期间竖线/手柄/剩余时间只跟指针，定时器 tick 不得改写显示，
+  // 也不逐次改写时间轴（每次 moves 都重锚会把已过时间反复吞掉 —— 手指微抖就表现为
+  // 位置与倒计时在「旧值/新值」之间跳，松手前最后一跳还会被当成最终位置）。
+  // 时间轴只在松手/取消时提交一次（见 commitSleepDrag）。
   let sleepDragProgress = $state<number | null>(null);
   let dragging = $state(false);
   let playing = $state(false);
@@ -51,34 +53,21 @@
   const PRESETS = [15, 25, 40, 55, 70, 90];
   const RATE_PRESETS = [0.5, 1, 1.5, 2, 3];
   const selectedSleepMode = $derived(SLEEP_MODES.find((mode) => mode.id === sleep.preset)!);
-  const activeSleepMode = $derived(SLEEP_MODES.find((mode) => mode.id === sleep.mode)!);
   const sleepRunning = $derived(sleep.until != null && sleep.started != null);
-  const shownSleepMode = $derived(sleepRunning ? activeSleepMode : selectedSleepMode);
   const sleepTotalMs = $derived(sleepRunning ? sleep.until! - sleep.started! : 0);
   // 拖动中优先用本地进度：与定时器解耦，松手后才交回墙钟（见 commitSleepDrag）。
   const sleepPosition = $derived(sleepDragProgress != null && sleepRunning ? sleepDragProgress : sleep.progress);
-  const shownSleepCustom = $derived(sleepRunning ? sleep.activeCustom : sleep.custom);
-  const customSleepBlocked = $derived(sleep.preset === 'custom' && !canStartCustomSleep());
-  const sleepPoint = $derived(sleepCurvePoint(shownSleepMode.id, sleepPosition, shownSleepCustom));
-  const sleepPercent = $derived(Math.floor(sleepPosition * 100 + 1e-9));
-  const currentSleepStage = $derived(sleepStage(shownSleepMode.id, sleepPosition, shownSleepCustom));
-  const sleepElapsed = $derived(Math.max(0, Math.floor(sleepTotalMs / 1000 - sleep.remaining)));
-  const sleepBaseSeconds = $derived(sleepRunning ? Math.max(1, sleep.plannedSeconds) : 0);
-  // 手柄横坐标：运行中按剩余比例落位；未启动时停在右端表示整档。
-  const sleepCurveWidth = $derived.by(() => {
-    if (sleepRunning) {
-      const base = Math.max(1, sleep.plannedSeconds);
-      const minP = Math.min(180, (180 * SLEEP_MIN_REMAINING_SECONDS) / base);
-      const p = (180 * Math.max(0, sleep.remaining)) / base;
-      return Math.max(minP, Math.min(180, p));
-    }
-    return 180;
-  });
-  const sleepHandleLabel = $derived(
-    sleepRunning
-      ? `睡眠结束时间手柄，剩余 ${fmtClockShort(sleep.remaining)}，左右拖动或方向键调整`
-      : `睡眠时长手柄（未启动），开始后才能拖动调节进度`,
+  // 显示用剩余时间：拖动中按手柄位置换算（与线一致，不随定时器跳），松手后回到墙钟。
+  const sleepDisplayRemaining = $derived(
+    sleepDragProgress != null && sleepRunning
+      ? Math.max(0, Math.ceil((1 - sleepDragProgress) * sleep.plannedSeconds))
+      : sleep.remaining,
   );
+  const customSleepBlocked = $derived(sleep.preset === 'custom' && !canStartCustomSleep());
+  const sleepPoint = $derived(sleepCurvePoint(selectedSleepMode.id, sleepPosition, sleep.custom));
+  const sleepPercent = $derived(Math.floor(sleepPosition * 100 + 1e-9));
+  const currentSleepStage = $derived(sleepStage(selectedSleepMode.id, sleepPosition, sleep.custom));
+  const sleepElapsed = $derived(Math.max(0, Math.floor(sleepTotalMs / 1000 - sleepDisplayRemaining)));
 
   onMount(() => { initRate(); initDedup(); initMode(); initSession(); initSleep(); });
 
@@ -228,7 +217,7 @@
 
   function sleepLabel() {
     if (sleep.afterTrack) return '本曲后';
-    if (sleep.until != null) return fmtClockShort(sleep.remaining);
+    if (sleep.until != null) return fmtClockShort(sleepDisplayRemaining);
     return '';
   }
 
@@ -250,17 +239,23 @@
   function sleepApplyAt(clientX: number, clientY: number) {
     const x = sleepLocalX(clientX, clientY);
     if (x == null) return;
-    // 显示位置取「实际生效」的进度（含最少剩余时间钳制），不能显示指针原始位置。
-    const target = Math.min(sleepSeekProgress(x), sleepSeekLimit(sleep.plannedSeconds));
+    // 手柄不设上限：手指拖到哪就跟到哪，最后一分钟内同样自由（终点区是否生效见 commit）。
+    const target = sleepSeekProgress(x);
+    // 手指按住不动时系统仍会报亚像素 pointermove：目标没离开死区就不改，避免线/倒计时抖动。
+    if (sleepDragProgress != null && Math.abs(target - sleepDragProgress) <= SLEEP_DRAG_DEAD_ZONE) return;
     sleepDragProgress = target;
-    seekSleepProgress(target);
   }
 
-  /** 松手/取消：按最后位置重新锚定时间轴，再把显示交回定时器 —— 位置不回弹。 */
+  /**
+   * 松手/取消：把最后位置提交一次，再把显示交回定时器。
+   * 拖动中不结束任何东西（不提交、不触发到期停止）；松手后才按该位置正常生效，
+   * 拖到最右端就是让定时器自然到期。
+   */
   function commitSleepDrag() {
     const target = sleepDragProgress;
-    if (target != null && sleep.until != null) seekSleepProgress(target);
     sleepDragProgress = null;
+    if (target == null || sleep.until == null) return;
+    seekSleepProgress(target);
   }
 
   // 拖动开始：只有落在整条竖线轨道上才算（竖线以外保持原样，不误触）。
@@ -471,7 +466,7 @@
 {#snippet sleepPanel()}
   <div class="px-1 pb-1 text-2xs uppercase tracking-wide opacity-50">睡眠定时器</div>
   <label class="mb-1 block px-1 text-xs" >
-    {sleepRunning ? '下次启动方式' : '渐弱方式'}
+    渐弱方式
     <select
       class="mt-1 w-full rounded-md border border-base-300 bg-base-100 px-1.5 py-1.5 text-xs"
       value={sleep.preset}
@@ -483,16 +478,15 @@
     </select>
   </label>
   {#if sleep.preset === 'custom'}
-    <SleepCurveEditor parameters={sleep.custom} onchange={setSleepCustom} onreset={resetSleepCustom} running={sleepRunning} supported={!customSleepBlocked} />
+    <SleepCurveEditor parameters={sleep.custom} onchange={setSleepCustom} onreset={resetSleepCustom} supported={!customSleepBlocked} />
   {/if}
-  {#if sleepRunning}<p class="mt-1 px-1 text-2xs font-medium">当前运行：{shownSleepMode.label}</p>{/if}
-  <p class="px-1 text-2xs leading-relaxed opacity-70">{shownSleepMode.description}</p>
+  <p class="px-1 text-2xs leading-relaxed opacity-70">{selectedSleepMode.description}</p>
   <svg
     bind:this={sleepSvgEl}
     class="my-1 h-12 w-full text-accent"
     viewBox="-4 0 188 44"
     role="group"
-    aria-label={`${shownSleepMode.label}音量变化示意，横轴为时间，纵轴为相对分贝${sleepRunning ? `；当前位置：已过${sleepPercent}%，${currentSleepStage}；拖动整条竖线调整渐弱进度` : ''}`}
+    aria-label={`${selectedSleepMode.label}音量变化示意，横轴为时间，纵轴为相对分贝${sleepRunning ? `；当前位置：已过${sleepPercent}%，${currentSleepStage}；拖动整条竖线调整渐弱进度` : ''}`}
     style={sleepRunning
       ? 'touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none'
       : undefined}
@@ -503,7 +497,7 @@
     onlostpointercapture={onSleepTrackUp}
   >
     <path d="M0,38 H180" fill="none" stroke="currentColor" opacity="0.2" />
-    <path d={sleepCurvePath(shownSleepMode.id, shownSleepCustom)} fill="none" stroke="currentColor" stroke-width="2" />
+    <path d={sleepCurvePath(selectedSleepMode.id, sleep.custom)} fill="none" stroke="currentColor" stroke-width="2" />
     {#if sleepRunning}
       <line x1={sleepPoint.x} x2={sleepPoint.x} y1="1" y2="40" stroke="currentColor" stroke-width="1" stroke-dasharray="2 2" opacity="0.6" />
       <g
@@ -555,7 +549,6 @@
     <input
       type="number"
       min="1"
-      max="600"
       bind:value={customMin}
       oninput={() => {}}
       class="w-16 rounded-md border border-base-300 bg-base-200 px-1.5 py-0.5 text-xs tabular-nums"
@@ -572,8 +565,7 @@
   </div>
   {#if sleep.until != null}
     <p class="mt-2 px-1 text-2xs leading-relaxed" role="status">
-      进行中：{activeSleepMode.label} · 剩余 {fmtClockShort(sleep.remaining)}
-      {#if sleep.preset !== sleep.mode || sleep.preset === 'custom'}<br />选择及参数修改在重新开始后生效；当前曲线使用启动时的快照。{/if}
+      进行中：{selectedSleepMode.label} · 剩余 {fmtClockShort(sleepDisplayRemaining)}
     </p>
   {/if}
   {#if sleep.notice}<p class="mt-1 px-1 text-2xs leading-relaxed text-warning" role="status">{sleep.notice}</p>{/if}

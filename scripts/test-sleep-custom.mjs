@@ -69,22 +69,27 @@ class Context {
   createMediaElementSource(){return {connect(){}};}
 }
 globalThis.AudioContext=Context;
-const { sleep, initSleep, setSleepCustom, resetSleepCustom, setSleepPreset, startSleep, cancelSleep, syncSleep, seekSleepProgress, adjustSleepEnd, getAudio, canStartCustomSleep, onTrackEnded }=await import('../src/lib/player.svelte.ts');
+const { sleep, initSleep, setSleepCustom, resetSleepCustom, setSleepPreset, startSleep, cancelSleep, syncSleep, seekSleepProgress, getAudio, canStartCustomSleep, onTrackEnded }=await import('../src/lib/player.svelte.ts');
 const settle=async()=>{await Promise.resolve();await Promise.resolve();};
 const first={holdPercent:20,endDb:-18,exponent:3,tailPercent:15};
 setSleepPreset('custom');ok(setSleepCustom(first),'valid edit accepted');
 assert.deepEqual(JSON.parse(storage.get('anyun-sleep-custom-v1')),{version:SLEEP_CUSTOM_VERSION,parameters:first});checks++;
 first.endDb=-3;ok(sleep.custom.endDb===-18,'editor owns copied value');
 startSleep(10);await settle();
-const original={...sleep.activeCustom};const deadline=sleep.until;
-setSleepCustom({...defaults,exponent:.25});
-ok(sleep.activeCustom.endDb===-18 && sleep.custom.endDb===-24,'preview separated from active run');
-for(let i=0;i<301;i++) near(curves.at(-1).values[i],sleepGain('custom',i/300,original),'automation uses snapshot',1e-6);
-now+=300000;syncSleep();near(param.value,sleepGain('custom',.5,original),'resume formula snapshot',1e-6);
-seekSleepProgress(.7);near(param.value,sleepGain('custom',.7,original),'drag uses snapshot',1e-6);
-adjustSleepEnd(180);assert.deepEqual(sleep.activeCustom,original);checks++;
-resetSleepCustom();assert.deepEqual(sleep.custom,defaults);assert.deepEqual(sleep.activeCustom,original);checks+=2;
-setSleepPreset('gentle');ok(sleep.mode==='custom' && sleep.until!==null,'selection is next plan only');
+const original={...sleep.custom};const deadline=sleep.until;
+// 参数立即生效：运行中改自定义参数不换时间轴，只按新参数重排当前相位。
+const edited={...defaults,exponent:.25};
+const beforeEditCurve=curves.length;
+setSleepCustom(edited);
+ok(sleep.custom.exponent===.25 && sleep.until===deadline,'custom edit applies immediately without moving the deadline');
+ok(curves.length>beforeEditCurve,'custom edit re-ticks the running curve');
+near(curves.at(-1).values[0],sleepGain('custom',sleep.progress,edited),'edited automation starts at the current phase',1e-6);
+now+=300000;syncSleep();near(param.value,sleepGain('custom',.5,edited),'resume uses edited parameters',1e-6);
+seekSleepProgress(.7);near(param.value,sleepGain('custom',.7,edited),'drag uses edited parameters',1e-6);
+resetSleepCustom();assert.deepEqual(sleep.custom,defaults);checks++;
+ok(sleep.until!==null,'reset parameters keeps the running timer');
+// 预设立即生效：运行中切到其它方式，不改时间轴。
+setSleepPreset('gentle');ok(sleep.preset==='gentle' && sleep.until!==null,'preset change applies immediately');
 getAudio().pause();await getAudio().play();ok(sleep.until!==null,'pause and resume keep countdown');
 context.state='suspended';await getAudio().play();await settle();ok(context.state==='running','interruption recovery resumes context');
 events.length=0;now=sleep.until+100000;syncSleep();
@@ -97,12 +102,13 @@ startSleep(1);await settle();cancelSleep();ok(param.value===1 && sleep.until===n
 setSleepCustom(original);storage.set('anyun-sleep-custom-v1','{"version":999}');initSleep();assert.deepEqual(sleep.custom,defaults);checks++;
 setSleepCustom(original);initSleep();assert.deepEqual(sleep.custom,original);checks++;
 ok(!setSleepCustom({...defaults,exponent:'4'}) && sleep.custom.endDb===original.endDb,'bad edit preserves prior plan');
-setSleepCustom({...defaults,holdPercent:0});startSleep(2);await settle();ok(sleep.activeCustom.holdPercent===0,'restart snapshots latest');
-storage.set('anyun-sleep-custom-v1','bad');initSleep();ok(sleep.activeCustom.holdPercent===0,'restoring next plan never mutates running');
+setSleepCustom({...defaults,holdPercent:0});startSleep(2);await settle();ok(sleep.custom.holdPercent===0,'restart uses the current parameters');
+storage.set('anyun-sleep-custom-v1','bad');initSleep();assert.deepEqual(sleep.custom,defaults);checks++;
 cancelSleep();
+setSleepPreset('custom');setSleepCustom({...defaults,holdPercent:0});startSleep(2);await settle();
 const platform=Capacitor.getPlatform;Capacitor.getPlatform=()=> 'ios';
 sleep.supportsCustomSleep=null;ok(!canStartCustomSleep(),'unknown shell unsupported');
-sleep.until=now+100000;sleep.started=now;const untouched=sleep.until;
+const untouched=sleep.until;
 startSleep(1);ok(sleep.until===untouched && sleep.notice.includes('更新'),'old shell refuses without destroying active timer');
 sleep.supportsCustomSleep=false;ok(!canStartCustomSleep(),'old shell unsupported');
 sleep.supportsCustomSleep=true;ok(canStartCustomSleep(),'advertised custom supported');
@@ -131,7 +137,7 @@ if (process.argv.includes('--browser')) {
   const { createServer: httpServer } = await import('node:http');
   const { fileURLToPath } = await import('node:url');
   const root=fileURLToPath(new URL('../',import.meta.url));
-  const harness = '<script>import Editor from "/src/lib/components/SleepCurveEditor.svelte"; import {sleep, initSleep, setSleepCustom, resetSleepCustom, setSleepPreset, startSleep, cancelSleep} from "/src/lib/player.svelte.ts"; import {sleepCurvePath} from "/src/lib/sleep-curves.ts"; initSleep(); window.fixture={sleep,startSleep,cancelSleep,setSleepPreset};</script><Editor parameters={sleep.custom} onchange={setSleepCustom} onreset={resetSleepCustom} running={sleep.until !== null}/><button onclick={()=>{setSleepPreset("custom"); startSleep(10)}}>Fixture start</button><svg data-active><path d={sleepCurvePath(sleep.mode,sleep.activeCustom)}/></svg>';
+  const harness = '<script>import Editor from "/src/lib/components/SleepCurveEditor.svelte"; import {sleep, initSleep, setSleepCustom, resetSleepCustom, setSleepPreset, startSleep, cancelSleep} from "/src/lib/player.svelte.ts"; import {sleepCurvePath} from "/src/lib/sleep-curves.ts"; initSleep(); window.fixture={sleep,startSleep,cancelSleep,setSleepPreset};</script><Editor parameters={sleep.custom} onchange={setSleepCustom} onreset={resetSleepCustom}/><button onclick={()=>{setSleepPreset("custom"); startSleep(10)}}>Fixture start</button><svg data-active><path d={sleepCurvePath(sleep.preset,sleep.custom)}/></svg>';
   const vite=await createServer({root,configFile:false,plugins:[svelte({configFile:false}),{
     name:'sleep-harness',resolveId(id){if(id==='$env/dynamic/public')return '\0sleep-env';if(id==='/__sleep.svelte')return '\0sleep-harness';},
     load(id){if(id==='\0sleep-env')return 'export const env = {};';if(id==='\0sleep-harness')return compile(harness,{filename:root+'/src/lib/SleepFixture.svelte',generate:'client',dev:true}).js.code;}
@@ -161,12 +167,14 @@ if (process.argv.includes('--browser')) {
     await page.getByRole('spinbutton',{name:'渐弱终点（dB）数值',exact:true}).fill('-12');
     await page.getByRole('button',{name:'Fixture start'}).click();
     const active=page.locator('[data-active] path');const runningPath=await active.getAttribute('d');
+    // 参数立即生效：运行中的曲线随编辑一起变，预览与生效曲线同源。
     await page.getByRole('spinbutton',{name:'渐弱终点（dB）数值',exact:true}).fill('-36');
-    assert.equal(await active.getAttribute('d'),runningPath);
-    assert.notEqual(await preview.getAttribute('d'),runningPath);
-    assert.ok((await page.locator('legend').textContent()).includes('下次启动'));
+    assert.notEqual(await active.getAttribute('d'),runningPath);
+    assert.equal(await active.getAttribute('d'),await preview.getAttribute('d'));
+    assert.ok(!(await page.locator('legend').textContent()).includes('下次启动'));
     await page.getByRole('button',{name:'恢复默认参数'}).click();
-    assert.equal(await active.getAttribute('d'),runningPath);
+    assert.equal(await active.getAttribute('d'),await preview.getAttribute('d'));
+    assert.notEqual(await active.getAttribute('d'),runningPath);
     assert.equal(await page.getByRole('spinbutton',{name:'保持原音量（%）数值',exact:true}).inputValue(),'30');
     const exponentInput=page.getByRole('spinbutton',{name:'下降指数数值',exact:true});
     const safePreview=await preview.getAttribute('d');
@@ -189,6 +197,6 @@ if (process.argv.includes('--browser')) {
     await page.reload();await page.locator('[data-sleep-editor]').waitFor();
     assert.equal(await page.getByRole('spinbutton',{name:'渐弱终点（dB）数值',exact:true}).inputValue(),'-24');
     assert.deepEqual(errors,[]);
-    console.log('sleep-custom browser: actual Chromium 4x range/number, keyboard edit, live SVG, next-vs-active snapshot, reset/restart, reload/bad-storage passed (isolated component harness, not full App/iPhone)');
+    console.log('sleep-custom browser: actual Chromium 4x range/number, keyboard edit, live SVG, immediate live edits, reset/restart, reload/bad-storage passed (isolated component harness, not full App/iPhone)');
   } finally {await browser?.close();await new Promise(resolve=>server.close(resolve));await vite.close();}
 }

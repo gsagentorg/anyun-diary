@@ -4,9 +4,9 @@
 
 保留全部既有预设，新增「自定义参数」。四组有 label 的 range + number 原生控件支持键盘、触控和数值输入；无效/空输入不进入计划，失焦回到有效值。恢复默认为 holdPercent=30、endDb=-24、exponent=2、tailPercent=10。
 
-选择方式、编辑参数、恢复默认只修改下次启动计划。启动复制四个参数到 sleep.activeCustom；运行主曲线、移动 marker、音量、时间轴拖动始终使用此快照。编辑器另有下次计划实时 SVG，并明确标示不会改变当前运行。重新开始才取新快照。取消、到期、本曲后停止、暂停和中断恢复沿用既有流程。
+选择方式、编辑参数、恢复默认立即生效：运行中改动会在当前相位用新曲线重排声音，不移动时间轴；编辑器内预览与运行主曲线同源（sleep.preset / sleep.custom）。取消、到期、本曲后停止、暂停和中断恢复沿用既有流程。
 
-Web 只恢复下次计划，不恢复关闭页面的倒计时。原生恢复运行墙钟截止时间、快照及 revision，默认暂停加载，不需要后台 JavaScript。
+Web 只恢复选择与参数，不恢复关闭页面的倒计时。原生恢复运行墙钟截止时间、方式与参数及 revision，默认暂停加载，不需要后台 JavaScript。
 
 ## 公式（TS / Swift 同义）
 
@@ -31,7 +31,7 @@ WebAudio 301 点 automation、兼容 volume、SVG path/marker 共用 sleepGain�
 - 下次方式沿用 anyun-sleep-preset-v1。
 - anyun-sleep-custom-v1 保存 {version:1,parameters:{holdPercent,endDb,exponent,tailPercent}}。
 - 四参数严格原子校验，只接受有限 number，不接受字符串、布尔、缺字段或越界。损坏 JSON、未知版本或任一坏字段全体安全回默认，不拼凑半份参数。编辑 API 对坏修改保持上次有效计划。localStorage 拒绝时内存仍可用。
-- NativeConfig/State 增加可选 sleepCustom、sleepCustomVersion，configure 发运行快照而非编辑计划。NativeSleep 仅接受新 sleepRevision 替换运行参数；同 revision 队列/设置同步不改变运行曲线，不重启已完成计时。
+- NativeConfig/State 增加可选 sleepCustom、sleepCustomVersion，configure 直接发当前的 preset/custom（与网页同源）。NativeSleep 仅接受新 sleepRevision 替换运行参数；同 revision 队列/设置同步不改变运行曲线，不重启已完成计时。
 - NativePlayback snapshot / UserDefaults 保存快照、版本、revision；恢复走同样校验，坏参数回默认 custom，绝不隐式换 gentle。
 - State 可选 supportsCustomSleep，新壳 true；缺失/false/握手未确认时禁用 custom 启动并诚实提示更新。原预设、本曲后仍可用。startSleep 和 NativeAudio 发送端都有防线，不会绕过 disabled 把 custom 传给旧壳。
 
@@ -44,7 +44,7 @@ WebAudio 301 点 automation、兼容 volume、SVG path/marker 共用 sleepGain�
     node scripts/test-native-sleep.mjs --require-swift
     npm run check
 
-custom 行为测试涵盖 81 组参数密集网格、单调有界、保持/尾部边界、重叠/零尾、坏值/版本、序列化、输入拷贝、preview-vs-run、重新开始、拖动、暂停/恢复、先停后恢复音量、旧壳拒绝与兼容 volume。NativeAudio mock 验旧壳拒绝/预设正常、custom 配置、compact delta、冷 adapter 从 native snapshot 恢复。
+custom 行为测试涵盖 81 组参数密集网格、单调有界、保持/尾部边界、重叠/零尾、坏值/版本、序列化、输入拷贝、运行中立即生效（不改时间轴）、拖动、暂停/恢复、先停后恢复音量、旧壳拒绝与兼容 volume。NativeAudio mock 验旧壳拒绝/预设正常、custom 配置、compact delta、冷 adapter 从 native snapshot 恢复。
 
 可选实际 Chromium 编辑器 + 实际 player-state 隔离 harness，不读取真实目录/音频，不触发应用构建：
 
@@ -58,4 +58,4 @@ Linux source contracts / Web check 不等于 Swift 编译。Mac 必须跑 --requ
 
 ## Parent integration acceptance
 
-Parent independently reran check (0 errors / 0 warnings), sleep 168, custom 232644 assertions, real Chromium isolated editor/player harness, native-audio including capability and snapshot restoration, session, player-ops 26 and native-offline 119 source contracts. A fresh Node application build passed; the production Chromium feature harness now includes the actual Player editor flow and passed 9/9. It proves four controls, a changed preview without changing the running curve, restore-default isolation, restart applying the new plan and uninterrupted playback. Browser mocks/Chromium do not establish Swift or iPhone correctness. Old dangling upload package entries were explained to the owner and left unchanged pending their decision; that decision came later and the entries were removed (issue #9, see offline-verification.md).
+Parent independently reran check (0 errors / 0 warnings), sleep 168, custom 232644 assertions, real Chromium isolated editor/player harness, native-audio including capability and snapshot restoration, session, player-ops 26 and native-offline 119 source contracts. A fresh Node application build passed; the production Chromium feature harness now includes the actual Player editor flow and passed 9/9. It proves four controls, live edits that change the running curve too, restore-default applying immediately, restart keeping the parameters and uninterrupted playback. Browser mocks/Chromium do not establish Swift or iPhone correctness. Old dangling upload package entries were explained to the owner and left unchanged pending their decision; that decision came later and the entries were removed (issue #9, see offline-verification.md).

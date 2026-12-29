@@ -29,7 +29,7 @@ node scripts/test-feature-table-browser.mjs
 | --- | --- |
 | 三态模式 | 缺省顺序→随机→单曲循环→顺序→随机，逐次点真实模式控件 |
 | 清空 | 主控制区无清空；仅开队列仍无；队列操作次级菜单才出现；点后 audio paused、进度 0、队列行 0、播放器关闭、持久会话清除 |
-| 运行睡眠 | 15 分钟运行中，在竖线距圆点超过 10 SVG 单位的位置拖；50% 中点；末端最多 93%/剩余 01:00；pointercancel 后移动不回弹、不继续拖 |
+| 运行睡眠 | 手柄跟手（鼠标与 hasTouch 触摸各一套，触摸含 ±1px 抖动）；按住跨多次 tick 位置与倒计时都不动；松手才提交；拖到最右端松手自然到期（无 1 分钟下限）；pointercancel 按最后位置提交、不继续拖 |
 | 刷新/重载 | 观察真实 current API 请求；刷新保持 audio 源/播放时间推进/队列内容/document 标记且 0 导航；重载先二次确认，取消 0 导航；明确确认后恰好 1 导航且 document 标记消失 |
 | 断网与恢复 | Alpha 完整缓存、Beta 不存在；离线刷新不得触达服务器；重载冷内存后断网 Alpha Blob 真实播放推进；Beta 诚实报错且不伪造缓存；恢复联网真实 online 事件发 current 请求并可重试播放 |
 | 跨源品牌 | 第二 loopback 源 PNG decode 成功/naturalWidth>0；源不同；无 ACAO；img 无 crossorigin |

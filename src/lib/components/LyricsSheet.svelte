@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import Sheet from './Sheet.svelte';
-  import { player, getAudio } from '$lib/player.svelte.ts';
+  import { player, seekCurrentTo } from '$lib/player.svelte.ts';
   import { hasLyrics, lyricDisplayIndexAt, sameTimeGroupBounds } from '$lib/lyrics';
   import { createLyricsFollow } from '$lib/lyrics-follow';
   import { dateCard } from '$lib/types';
@@ -52,20 +52,19 @@
   const shownIdx = $derived(group ? group[0] + Math.min(flashStep, group[1] - group[0]) : idx);
   const activeIdx = $derived(idx < 0 ? 0 : group ? group[0] : idx);
 
-  // 切歌：进度清零（修旧进度残影）+ 回到跟随
+  // 切歌：进度回到虚拟进度（修旧进度残影）+ 回到跟随
   $effect(() => {
     void clip?.file;
-    posAudio = 0;
+    posAudio = player.progress || 0;
     followState.resume();
   });
 
-  // 打开时按 250ms 读一次本地音频进度（页面别处已有全局监听，不重复挂）
+  // 进度以虚拟状态为准（被动恢复未加载媒体时也能定位当前行）
   $effect(() => {
     if (!player.lyricsOpen || !player.track) return;
-    const a = getAudio();
-    posAudio = a.currentTime || 0;
+    posAudio = player.progress || 0;
     const iv = setInterval(() => {
-      posAudio = getAudio().currentTime || 0;
+      posAudio = player.progress || 0;
     }, 250);
     return () => clearInterval(iv);
   });
@@ -118,9 +117,9 @@
   }
 
   function seekLine(i: number) {
-    const a = getAudio();
-    a.currentTime = lines[i]?.t ?? 0;
-    posAudio = a.currentTime;
+    const target = lines[i]?.t ?? 0;
+    seekCurrentTo(target);
+    posAudio = target;
     followState.resume(); // 点行 = 跳这句并立即回跟
   }
 </script>

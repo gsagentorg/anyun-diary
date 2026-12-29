@@ -297,3 +297,88 @@ export function parseProgressPayload(
 export function encodePayload(payload: QueuePayload | ProgressPayload): string {
   return JSON.stringify(payload);
 }
+
+/** Same queue refs/order/cur/flags, ignoring the playback rate. */
+export function queueShapeEquals(a: QueuePayload, b: QueuePayload): boolean {
+  if (a.cur !== b.cur) return false;
+  if (a.mode !== b.mode || a.skipSame !== b.skipSame || a.dedup !== b.dedup)
+    return false;
+  if (a.queue.length !== b.queue.length) return false;
+  for (let i = 0; i < a.queue.length; i++) {
+    const x = a.queue[i];
+    const y = b.queue[i];
+    if (
+      x.id !== y.id ||
+      x.opus !== y.opus ||
+      x.monthId !== y.monthId ||
+      x.startAt !== y.startAt
+    )
+      return false;
+  }
+  return true;
+}
+
+/** Two queue payloads describe the same playable queue (same refs, order, cur, flags and rate). */
+export function queueContentEquals(a: QueuePayload, b: QueuePayload): boolean {
+  return a.rate === b.rate && queueShapeEquals(a, b);
+}
+
+/** The two progress payloads point at the same queue version and the same current track. */
+export function progressTargetsSameQueue(
+  a: ProgressPayload,
+  b: ProgressPayload,
+): boolean {
+  return a.queueUpdatedAt === b.queueUpdatedAt && a.id === b.id;
+}
+
+/** Outcome of a conditional-write merge: either write a payload or converge on remote. */
+export type MergeDecision<T> = { write: T } | { converge: T | null };
+
+/**
+ * Merge a local queue write with the remote payload observed by the conditional write.
+ *
+ * Rules:
+ * - Higher `updatedAt` wins the queue shape (same ordering as the previous LWW).
+ * - The loser still contributes `played` (union), so two devices' listening history survives.
+ * - `cur`/`mode`/flags stay with the winner so a passive device never rewrites playback position.
+ */
+export function mergeQueuePayload(
+  local: QueuePayload,
+  remote: QueuePayload | null,
+): MergeDecision<QueuePayload> {
+  if (!remote) return { write: local };
+  const localWins =
+    local.updatedAt > remote.updatedAt ||
+    (local.updatedAt === remote.updatedAt && local.writer > remote.writer);
+  if (!localWins) return { converge: remote };
+  const played = [...local.played];
+  for (const title of remote.played)
+    if (!played.includes(title)) played.push(title);
+  return { write: { ...local, played: played.slice(-2000) } };
+}
+
+/**
+ * Merge a local progress write with the remote payload observed by the conditional write.
+ *
+ * Rules:
+ * - A remote reading for a newer queue wins; a remote reading for an older queue loses (it is
+ *   stale — we just wrote that queue).
+ * - For the same queue version, a mismatched current track converges on remote.
+ * - A playing writer beats a paused reading regardless of timestamp; otherwise `updatedAt`
+ *   decides, and equal timestamps converge on remote.
+ */
+export function mergeProgressPayload(
+  local: ProgressPayload,
+  remote: ProgressPayload | null,
+): MergeDecision<ProgressPayload> {
+  if (!remote) return { write: local };
+  if (remote.queueUpdatedAt > local.queueUpdatedAt) return { converge: remote };
+  if (remote.queueUpdatedAt < local.queueUpdatedAt) return { write: local };
+  if (remote.id !== local.id) return { converge: remote };
+  if (remote.writer === local.writer) return { write: local };
+  if (remote.playing && !local.playing) return { converge: remote };
+  if (local.playing && !remote.playing) return { write: local };
+  return local.updatedAt > remote.updatedAt
+    ? { write: local }
+    : { converge: remote };
+}

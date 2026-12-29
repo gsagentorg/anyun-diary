@@ -6,12 +6,15 @@ import {
   buildProgressPayload,
   buildQueuePayload,
   encodePayload,
+  mergeProgressPayload,
+  mergeQueuePayload,
   parseProgressPayload,
   parseQueuePayload,
   refsToTracks,
   trackToRef,
 } from "../src/lib/slotsync-model.ts";
 import { CloudSyncEngine } from "../src/lib/slotsync-engine.ts";
+import { ConvergedError } from "@slot-sync/slotsyncjs";
 
 const enc = new TextEncoder();
 const bytes = (value) => enc.encode(value);
@@ -121,6 +124,127 @@ const track = (id) => ({ queueEntryId: "entry-" + id, audio: audio(id) });
   );
 }
 
+// ---- merge semantics (C) ----
+{
+  const local = buildQueuePayload(
+    {
+      playlist: [track("a")],
+      pos: 0,
+      mode: "sequential",
+      skipSame: true,
+      dedup: true,
+      rate: 1,
+      history: [],
+      redo: [],
+      played: ["a"],
+    },
+    "dev-A",
+    5000,
+  );
+  const newerRemote = buildQueuePayload(
+    {
+      playlist: [track("b")],
+      pos: 0,
+      mode: "sequential",
+      skipSame: true,
+      dedup: true,
+      rate: 1,
+      history: [],
+      redo: [],
+      played: ["b"],
+    },
+    "dev-B",
+    6000,
+  );
+  const olderRemote = buildQueuePayload(
+    {
+      playlist: [track("c")],
+      pos: 0,
+      mode: "sequential",
+      skipSame: true,
+      dedup: true,
+      rate: 1,
+      history: [],
+      redo: [],
+      played: ["c"],
+    },
+    "dev-B",
+    4000,
+  );
+
+  // Remote newer wins without writing.
+  const r1 = mergeQueuePayload(local, newerRemote);
+  assert.equal(
+    "converge" in r1,
+    true,
+    "newer remote queue converges instead of overwriting",
+  );
+  assert.equal(r1.converge.writer, "dev-B");
+
+  // Local newer writes and unions played history.
+  const r2 = mergeQueuePayload(local, olderRemote);
+  assert.equal("write" in r2, true, "newer local queue is written");
+  assert.equal(r2.write.writer, "dev-A");
+  assert.deepEqual(
+    [...r2.write.played].sort(),
+    ["a", "c"],
+    "played titles union across writers",
+  );
+
+  // Progress: remote on a newer queue wins; mismatched track converges; playing beats paused.
+  const pLocal = buildProgressPayload(
+    { id: "a", t: 10, playing: false },
+    5000,
+    "dev-A",
+    5100,
+  );
+  const pNewerQueue = buildProgressPayload(
+    { id: "a", t: 60, playing: false },
+    6000,
+    "dev-B",
+    6100,
+  );
+  const pSameQueueOther = buildProgressPayload(
+    { id: "z", t: 20, playing: true },
+    5000,
+    "dev-B",
+    5200,
+  );
+  const pSameQueuePlaying = buildProgressPayload(
+    { id: "a", t: 33, playing: true },
+    5000,
+    "dev-B",
+    4900,
+  );
+  assert.equal(
+    "converge" in mergeProgressPayload(pLocal, pNewerQueue),
+    true,
+    "progress for newer queue converges",
+  );
+  assert.equal(
+    "converge" in mergeProgressPayload(pLocal, pSameQueueOther),
+    true,
+    "progress for another current track converges",
+  );
+  assert.equal(
+    "converge" in mergeProgressPayload(pLocal, pSameQueuePlaying),
+    true,
+    "playing remote progress wins over paused local",
+  );
+  // Local playing beats paused remote even with older timestamp.
+  const pLocalPlaying = buildProgressPayload(
+    { id: "a", t: 40, playing: true },
+    5000,
+    "dev-A",
+    4800,
+  );
+  assert.equal(
+    "write" in mergeProgressPayload(pLocalPlaying, pLocal),
+    true,
+    "playing local beats paused remote",
+  );
+}
+
 // ---- engine fixture ----
 class FakeClient {
   constructor() {
@@ -149,6 +273,36 @@ class FakeClient {
       payload: JSON.parse(new TextDecoder().decode(valueBytes)),
     });
     this.dispatch(sid, valueBytes);
+  }
+  /** Optimistic conditional write mirroring slotsyncjs 0.1.0-alpha.0 semantics. */
+  async putConditional(sid, merge) {
+    let attempts = 0;
+    for (;;) {
+      const before = this.store.get(sid) ?? null;
+      let next;
+      try {
+        next = await merge(before, attempts);
+      } catch (error) {
+        if (error instanceof ConvergedError) return;
+        throw error;
+      }
+      // Simulate a concurrent writer landing between read and commit.
+      const hook = this.concurrentWriters?.shift();
+      if (hook) hook();
+      if ((this.store.get(sid) ?? null) !== before) {
+        attempts += 1;
+        continue; // 412 conflict → re-read and merge again
+      }
+      if (this.failPut) throw this.failPut;
+      const valueBytes = typeof next === "string" ? bytes(next) : next;
+      this.store.set(sid, valueBytes);
+      this.puts.push({
+        sid,
+        payload: JSON.parse(new TextDecoder().decode(valueBytes)),
+      });
+      this.dispatch(sid, valueBytes);
+      return;
+    }
   }
   subscribe(sid, listener) {
     let set = this.subs.get(sid);
@@ -184,6 +338,7 @@ class FakeClient {
 
 function setup(initial) {
   const client = new FakeClient();
+  if (initial.auth) client.auth.status = initial.auth;
   let clock = 100000;
   const local = {
     playlist: [track("local")],
@@ -199,6 +354,7 @@ function setup(initial) {
   let progress = { id: "local", t: 12, playing: false };
   const applied = [];
   const progressApplied = [];
+  const rateApplied = [];
   const dirtySaved = [];
   if (initial.remoteQueue)
     client.store.set(QUEUE_SLOT, bytes(encodePayload(initial.remoteQueue)));
@@ -230,6 +386,7 @@ function setup(initial) {
       local.playlist = refsToTracks(queue.queue);
       local.pos = queue.cur;
       local.mode = queue.mode;
+      local.rate = queue.rate;
       local.history = [...queue.history];
       local.redo = [...queue.redo];
       local.played = [...queue.played];
@@ -243,6 +400,10 @@ function setup(initial) {
       progressApplied.push(p);
       progress = { ...progress, t: p.t, playing: false };
     },
+    applyRate: (rate, updatedAt) => {
+      rateApplied.push({ rate, updatedAt });
+      local.rate = rate;
+    },
   });
   return {
     client,
@@ -255,6 +416,7 @@ function setup(initial) {
     },
     applied,
     progressApplied,
+    rateApplied,
     dirtySaved,
     get dirty() {
       return dirty;
@@ -393,17 +555,23 @@ function remoteQueue(updatedAt, ids = ["r1", "r2"], cur = 1) {
   const putsBefore = t.client.puts.length;
   assert.equal(t.applied.length, before, "own put echo is ignored");
 
-  // Remote queue change while this device is active: do not apply.
+  // Remote queue change while this device is playing: do not apply.
+  t.progress = { ...t.progress, playing: true };
   const other = remoteQueue(20000, ["x1"], 0);
   t.client.dispatch(QUEUE_SLOT, bytes(encodePayload(other)));
-  assert.equal(t.applied.length, before, "active device keeps its state");
+  assert.equal(t.applied.length, before, "playing device keeps its state");
   assert.match(t.engine.getStatus().notice, /其他设备/);
 
-  // After going idle, the next remote notification applies.
-  t.advance(61000);
+  // A device that just paused is still inside the interaction window but is no longer
+  // the writer: it must follow the other device's update (regression).
+  t.progress = { ...t.progress, playing: false };
   const other2 = remoteQueue(20001, ["x1", "x2"], 1);
   t.client.dispatch(QUEUE_SLOT, bytes(encodePayload(other2)));
-  assert.equal(t.applied.length, before + 1, "idle device follows remote");
+  assert.equal(
+    t.applied.length,
+    before + 1,
+    "paused device follows remote within writer window",
+  );
   assert.equal(t.progress.id, "x2");
   assert.equal(t.progress.playing, false);
   assert.equal(
@@ -411,6 +579,36 @@ function remoteQueue(updatedAt, ids = ["r1", "r2"], cur = 1) {
     putsBefore,
     "applying remote stays read-only",
   );
+}
+
+// ---- rate-only remote queue change is adopted while this device is playing ----
+{
+  const queue = remoteQueue(5000);
+  const t = setup({ remoteQueue: queue });
+  await t.engine.start();
+  assert.equal(t.local.rate, 1.25, "startup applied remote rate");
+  const rateBefore = t.rateApplied.length;
+  const appliedBefore = t.applied.length;
+  // Local playback is active: this device is the writer.
+  t.local.rate = 1.25;
+  t.progress = { id: "r2", t: 10, playing: true };
+  // Another device changed only the playback rate (same queue shape).
+  const rateOnly = { ...remoteQueue(20000), rate: 1.5 };
+  t.client.dispatch(QUEUE_SLOT, bytes(encodePayload(rateOnly)));
+  assert.equal(
+    t.applied.length,
+    appliedBefore,
+    "queue shape is not re-applied",
+  );
+  assert.equal(
+    t.rateApplied.length,
+    rateBefore + 1,
+    "rate-only change adopted",
+  );
+  assert.equal(t.local.rate, 1.5);
+  assert.equal(t.rateApplied.at(-1).updatedAt, 20000);
+  // No notice is raised for a rate-only match.
+  assert.equal(t.engine.getStatus().notice, "");
 }
 
 // ---- inactive device with stale dirty state must not write on flush ----
@@ -486,6 +684,30 @@ function remoteQueue(updatedAt, ids = ["r1", "r2"], cur = 1) {
   );
   t.client.dispatch(PROGRESS_SLOT, bytes(encodePayload(p4)));
   assert.equal(t.progressApplied.length, 1, "local playback is not yanked");
+
+  // After pausing and flushing, the device is no longer the writer and follows remote progress.
+  t.progress = { ...t.progress, playing: false };
+  t.engine.handleLocalEvent("progress-now");
+  await t.engine.flushNow();
+  const appliedBefore = t.progressApplied.length;
+  const p5 = buildProgressPayload(
+    { id: "r2", t: 91.5, playing: true },
+    5000,
+    "device-B",
+    5600,
+  );
+  t.client.dispatch(PROGRESS_SLOT, bytes(encodePayload(p5)));
+  assert.equal(
+    t.progressApplied.length,
+    appliedBefore + 1,
+    "paused device follows remote progress",
+  );
+  assert.equal(t.progress.t, 91.5);
+  assert.equal(
+    t.engine.getStatus().pending,
+    false,
+    "applying remote does not mark local dirty",
+  );
 }
 
 // ---- heartbeat tick while playing ----
@@ -500,10 +722,10 @@ function remoteQueue(updatedAt, ids = ["r1", "r2"], cur = 1) {
   t.engine.handleLocalEvent("progress-now");
   await t.engine.flushNow();
   const count = t.client.puts.length;
-  t.advance(29000);
+  t.advance(14000);
   t.engine.tick();
   assert.equal(t.engine.getStatus().pending, false, "heartbeat throttles");
-  t.advance(2000);
+  t.advance(1000);
   t.engine.tick();
   assert.equal(
     t.engine.getStatus().pending,
@@ -543,7 +765,69 @@ function remoteQueue(updatedAt, ids = ["r1", "r2"], cur = 1) {
   assert.ok(t.dirtySaved.length > 0);
 }
 
+// ---- token near expiry (SDK reports 'expired' while refreshable) must still sync ----
+{
+  const queue = remoteQueue(5000);
+  const t = setup({ remoteQueue: queue, auth: "expired" });
+  await t.engine.start();
+  assert.equal(
+    t.engine.isStarted(),
+    true,
+    "engine starts while the access token awaits refresh",
+  );
+  t.local.playlist = [track("r1"), track("r2"), track("r9")];
+  t.local.pos = 2;
+  t.progress = { id: "r9", t: 44, playing: false };
+  t.engine.handleLocalEvent("queue");
+  await t.engine.flushNow();
+  assert.equal(
+    t.client.puts.length,
+    2,
+    "writes still go out so the SDK can refresh transparently",
+  );
+  // After a hard auth loss the SDK clears tokens; sync must stop.
+  t.client.auth.status = "anonymous";
+  t.engine.handleLocalEvent("progress-now");
+  await t.engine.flushNow({ force: true });
+  assert.equal(t.client.puts.length, 2, "anonymous sessions do not write");
+}
+
+// ---- conditional write: concurrent newer remote wins and converges ----
+{
+  const queue = remoteQueue(5000);
+  const t = setup({ remoteQueue: queue });
+  await t.engine.start();
+  const appliedBefore = t.applied.length;
+  t.local.playlist = [track("r1"), track("r2"), track("remote-x")];
+  t.local.pos = 2;
+  t.progress = { id: "remote-x", t: 30, playing: false };
+  // Another device writes a newer queue while our conditional write is in flight.
+  // The fixture clock starts at 100000, so the rival must be newer than our payload stamp.
+  const rival = remoteQueue(200000, ["z1", "z2"], 1);
+  t.client.concurrentWriters = [
+    () => t.client.store.set(QUEUE_SLOT, bytes(encodePayload(rival))),
+  ];
+  t.engine.handleLocalEvent("queue");
+  await t.engine.flushNow();
+  assert.equal(
+    t.client.puts.filter((p) => p.sid === QUEUE_SLOT).length,
+    0,
+    "newer remote queue is not overwritten",
+  );
+  assert.equal(
+    t.applied.length,
+    appliedBefore + 1,
+    "converged remote queue is applied",
+  );
+  assert.equal(
+    t.local.playlist[0].audio.id,
+    "z1",
+    "local adopted the winning remote queue",
+  );
+  assert.equal(t.progress.playing, false, "restore stays paused");
+}
+
 console.log(
-  "slotsync: payload model, remote-first restore, single-writer, progress match, heartbeat, retry passed",
+  "slotsync: payload model, merge, remote-first restore, single-writer, progress match, heartbeat, retry passed",
 );
 process.exit(0);

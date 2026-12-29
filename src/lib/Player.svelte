@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import SleepCurveEditor from './components/SleepCurveEditor.svelte';
   import { fly } from 'svelte/transition';
-  import { player, step, getAudio, sleep, startSleep, cancelSleep, seekSleepProgress, onTrackEnded, cyclePlayMode, reportPlaybackState, setRate, initRate, initDedup, initMode, initSession, setDedupByName, setShuffleSkipSameTitle, syncLyricMetadata, initSleep, setSleepPreset, setSleepCustom, resetSleepCustom, canStartCustomSleep, hasNextTrack, isVideoTrack, hydrateTrackAudio } from './player.svelte.ts';
+  import { player, step, getAudio, sleep, startSleep, cancelSleep, seekSleepProgress, onTrackEnded, cyclePlayMode, reportPlaybackState, setRate, initRate, initDedup, initMode, initSession, setDedupByName, setShuffleSkipSameTitle, syncLyricMetadata, initSleep, setSleepPreset, setSleepCustom, resetSleepCustom, canStartCustomSleep, hasNextTrack, isVideoTrack, hydrateTrackAudio, seekCurrentTo, togglePlayback } from './player.svelte.ts';
   import { backend, resolveAudio } from './backend.svelte';
   import { initCloudSync } from './cloud-sync.svelte';
   import { fmtClockShort, dateCard } from './types';
@@ -12,7 +12,6 @@
   import { PLAY_MODES, playModeLabel } from './play-mode';
   import { Pause, Play, SkipBack, SkipForward, MoonStar, Shuffle, Repeat1, ListOrdered, ListMusic, Gauge, MoreVertical, Repeat, Filter } from 'lucide-svelte';
 
-  let progress = $state(0);
   let duration = $state(0);
   let sleepOpen = $state(false);
   let rateOpen = $state(false);
@@ -97,26 +96,34 @@
 
   $effect(() => {
     const a = getAudio();
-    // 媒体元素可能因音视频切换而更换（getAudio 已读取 track/mediaEpoch）：重新对齐进度与时长。
-    progress = Number.isFinite(a.currentTime) ? a.currentTime : 0;
+    // 媒体元素可能因音视频切换而更换（getAudio 已读取 track/mediaEpoch）：重新对齐时长。
+    // 进度以虚拟状态 player.progress 为真相；媒体事件只在真正播放时反向同步。
     duration = Number.isFinite(a.duration) ? a.duration : 0;
     playing = !a.paused;
     const onPlay = () => {
       if (a.paused) return; // An overdue sleep timer may have stopped this play event.
-      player.loading = false;
+      // play 事件早于缓冲完成；不在此时清 loading，加载中继续在按钮里转圈，
+      // 直到 canplay/playing 真正可播时清除（onCanPlay/onPlaying/onDurChange）。
       sleep.fired = false;
     };
     const onTime = () => {
-      if (!dragging) progress = a.currentTime;
+      if (!dragging && !a.paused && Number.isFinite(a.currentTime)) player.progress = a.currentTime;
       reportPlaybackState(duration, a.currentTime); // 系统媒体浮层进度
       syncLyricMetadata(player.track, a.currentTime); // 系统媒体浮层歌词
     };
     const onMeta = () => {
       duration = Number.isFinite(a.duration) ? a.duration : 0;
+      if (duration > 0) player.durationHint = duration;
+      if (!dragging && !a.paused && Number.isFinite(a.currentTime)) player.progress = a.currentTime;
     };
     const onDurChange = () => {
       duration = Number.isFinite(a.duration) ? a.duration : 0;
+      if (duration > 0) player.durationHint = duration;
+      if (!dragging && !a.paused && Number.isFinite(a.currentTime)) player.progress = a.currentTime;
       if (!usesNativeAudio()) player.loading = false;
+    };
+    const onSeeked = () => {
+      if (!dragging && !a.paused && Number.isFinite(a.currentTime)) player.progress = a.currentTime;
     };
     const onCanPlay = () => {
       duration = Number.isFinite(a.duration) ? a.duration : 0;
@@ -130,13 +137,17 @@
     a.addEventListener('timeupdate', onTime);
     a.addEventListener('loadedmetadata', onMeta);
     a.addEventListener('durationchange', onDurChange);
+    a.addEventListener('seeked', onSeeked);
     a.addEventListener('canplay', onCanPlay);
     a.addEventListener('waiting', onWaiting);
     a.addEventListener('playing', onPlaying);
     a.addEventListener('ended', onEnded);
     a.addEventListener('error', onErr);
     const onPlaySt = () => (playing = !a.paused);
-    const onPauseSt = () => (playing = false);
+    const onPauseSt = () => {
+      if (Number.isFinite(a.currentTime)) player.progress = a.currentTime;
+      playing = false;
+    };
     a.addEventListener('play', onPlaySt);
     a.addEventListener('pause', onPauseSt);
     playing = !a.paused; // 挂载即对齐真值
@@ -145,6 +156,7 @@
       a.removeEventListener('timeupdate', onTime);
       a.removeEventListener('loadedmetadata', onMeta);
       a.removeEventListener('durationchange', onDurChange);
+      a.removeEventListener('seeked', onSeeked);
       a.removeEventListener('canplay', onCanPlay);
       a.removeEventListener('waiting', onWaiting);
       a.removeEventListener('playing', onPlaying);
@@ -184,9 +196,7 @@
   });
 
   function toggle() {
-    const a = getAudio();
-    if (a.paused) a.play().catch(() => {});
-    else a.pause();
+    togglePlayback();
   }
 
   function ratioAt(clientX: number, el: HTMLElement) {
@@ -196,23 +206,21 @@
   }
 
   function seekTo(clientX: number, el: HTMLElement) {
-    const a = getAudio();
-    if (!duration) return;
-    a.currentTime = ratioAt(clientX, el) * duration;
-    progress = a.currentTime;
+    if (!displayDuration) return;
+    seekCurrentTo(ratioAt(clientX, el) * displayDuration);
   }
 
   function onSeekKey(e: KeyboardEvent) {
-    if (!duration || !['ArrowLeft', 'ArrowDown', 'ArrowRight', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    if (!displayDuration || !['ArrowLeft', 'ArrowDown', 'ArrowRight', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
     e.preventDefault();
-    const a = getAudio();
-    a.currentTime = e.key === 'Home' ? 0 : e.key === 'End' ? duration
-      : Math.max(0, Math.min(duration, a.currentTime + (['ArrowLeft', 'ArrowDown'].includes(e.key) ? -5 : 5)));
-    progress = a.currentTime;
+    const base = shownProgress;
+    const target = e.key === 'Home' ? 0 : e.key === 'End' ? displayDuration
+      : Math.max(0, Math.min(displayDuration, base + (['ArrowLeft', 'ArrowDown'].includes(e.key) ? -5 : 5)));
+    seekCurrentTo(target);
   }
 
   function onSeekDown(e: PointerEvent) {
-    if (!duration) return;
+    if (!displayDuration) return;
     const el = e.currentTarget as HTMLElement;
     dragging = true;
     try {
@@ -447,7 +455,10 @@
   const videoTrack = $derived(isVideoTrack(player.track));
   // 随机模式按抽曲逻辑判「还有下一首」，顺序/单曲循环仍看队列位置
   const nextEnabled = $derived(hasNextTrack());
-  const pct = $derived(duration > 0 ? Math.min(100, (progress / duration) * 100) : 0);
+  // 媒体元数据未到位时用待恢复进度与已知时长兑底展示/定位；真实元数据优先
+  const displayDuration = $derived(duration > 0 ? duration : (player.durationHint ?? player.pendingSeek?.duration ?? player.track?.audio.duration ?? 0));
+  const shownProgress = $derived(player.progress);
+  const pct = $derived(displayDuration > 0 ? Math.min(100, (shownProgress / displayDuration) * 100) : 0);
   const modeLabel = $derived(playModeLabel(player.mode));
   const modeHint = $derived(PLAY_MODES.find((m) => m.id === player.mode)?.hint ?? '');
 </script>
@@ -719,8 +730,8 @@
           class="relative h-1.5 min-w-0 flex-1 cursor-pointer touch-none rounded-full bg-base-200"
           role="slider" tabindex="0"
           aria-label="进度" aria-valuemin="0"
-          aria-valuenow={Math.round(progress)}
-          aria-valuemax={duration ? Math.round(duration) : undefined}
+          aria-valuenow={Math.round(shownProgress)}
+          aria-valuemax={displayDuration ? Math.round(displayDuration) : undefined}
           onkeydown={onSeekKey}
           onpointerdown={onSeekDown}
           onpointermove={onSeekMove}
@@ -730,8 +741,8 @@
           <div class="h-1.5 rounded-full bg-accent" style:width={pct + '%'}></div>
         </div>
         <div class="hidden shrink-0 text-2xs tabular-nums opacity-60 sm:block">
-          {player.loading ? '加载中…' : fmtClockShort(progress)}
-          {#if !player.loading && duration}<span class="hidden sm:inline"> / {fmtClockShort(duration)}</span>{/if}
+          {player.loading ? '加载中…' : fmtClockShort(shownProgress)}
+          {#if !player.loading && displayDuration}<span class="hidden sm:inline"> / {fmtClockShort(displayDuration)}</span>{/if}
         </div>
       </div>
 

@@ -1,12 +1,12 @@
 import { env } from "$env/dynamic/public";
 import { base } from "$app/paths";
-import type { SlotSync } from "slotsyncjs";
+import type { SlotSync } from "@slot-sync/slotsyncjs";
 import { isNativeApp } from "./backend.svelte";
 import { assertQueueBudget } from "./queue-budget.js";
 import {
   applySyncedProgress,
+  applySyncedRate,
   applySyncedState,
-  getAudio,
   player,
   readLocalSessionUpdatedAt,
   setSessionSyncHook,
@@ -44,12 +44,17 @@ export const cloudSync = $state({
 let client: SlotSync | null = null;
 let engine: CloudSyncEngine | null = null;
 
+/**
+ * SDK 'expired' only means the access token is due for refresh while a refresh token is still
+ * held (it treats the last 60s before expiry as expired); requests refresh transparently, so it
+ * remains a logged-in session. Real expiry clears tokens → 'anonymous'.
+ */
 function authStatus(value: string): CloudSyncStatus["auth"] {
-  return value === "authenticated"
-    ? "authenticated"
-    : value === "expired"
-      ? "expired"
-      : "anonymous";
+  return value === "anonymous" ? "anonymous" : "authenticated";
+}
+
+function isSignedIn(client: SlotSync): boolean {
+  return client.auth.status !== "anonymous";
 }
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -122,14 +127,10 @@ function readLocalQueue(): LocalQueueState {
 function readLocalProgress(): LocalProgressState {
   const track = player.track;
   if (!track) return { id: null, t: 0, playing: false };
-  let t = 0;
-  try {
-    const media = getAudio();
-    if (Number.isFinite(media.currentTime) && media.currentTime > 0)
-      t = media.currentTime;
-  } catch {
-    /* audio may not exist yet */
-  }
+  const t =
+    Number.isFinite(player.progress) && player.progress > 0
+      ? player.progress
+      : 0;
   return { id: track.audio.id, t, playing: player.playing === true };
 }
 
@@ -143,6 +144,7 @@ function applyQueue(
     queue: tracks,
     cur: payload.cur,
     t: progress?.t ?? 0,
+    playing: progress?.playing === true,
     mode: payload.mode,
     skipSame: payload.skipSame,
     dedup: payload.dedup,
@@ -180,7 +182,7 @@ export async function initCloudSync(): Promise<void> {
   const cid = (env?.PUBLIC_SLOTSYNC_CID ?? "").trim() || "anyun-diary";
 
   try {
-    const sdk = await import("slotsyncjs");
+    const sdk = await import("@slot-sync/slotsyncjs");
     client = sdk.createSlotSync({
       gatewayUrl,
       cid,
@@ -204,7 +206,15 @@ export async function initCloudSync(): Promise<void> {
     getLocalUpdatedAt: readLocalSessionUpdatedAt,
     applyQueue,
     applyProgress: (progress) => {
-      applySyncedProgress(progress.id, progress.t, progress.updatedAt);
+      applySyncedProgress(
+        progress.id,
+        progress.t,
+        progress.updatedAt,
+        progress.playing,
+      );
+    },
+    applyRate: (rate, updatedAt) => {
+      applySyncedRate(rate, updatedAt);
     },
     loadDirty,
     saveDirty,
@@ -239,7 +249,7 @@ export async function initCloudSync(): Promise<void> {
     cloudSync.auth = authStatus(client.auth.status);
   }
 
-  if (client.auth.status === "authenticated") {
+  if (isSignedIn(client)) {
     await engine.start();
     syncStatus(engine.getStatus());
   }
@@ -266,7 +276,7 @@ export async function cloudLogin(): Promise<void> {
       /* optional */
     }
     cloudSync.auth = authStatus(client.auth.status);
-    if (client.auth.status === "authenticated" && !engine.isStarted()) {
+    if (isSignedIn(client) && !engine.isStarted()) {
       await engine.start();
       syncStatus(engine.getStatus());
     }

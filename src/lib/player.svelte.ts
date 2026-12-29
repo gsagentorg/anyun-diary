@@ -193,6 +193,9 @@ function applyNativeState(state: NativeState) {
       player.pos = state.pos;
       player.track = tracks[state.pos] ?? null;
     }
+    stopRemoteProgressExtrapolation();
+    if (Number.isFinite(state.position) && state.position >= 0)
+      player.progress = state.position;
     player.history = state.history;
     player.shuffleRedo = state.redo;
     player.playedTitles = state.played;
@@ -274,6 +277,9 @@ export const player = $state<{
   shuffleSkipSameTitle: boolean; // 随机抽歌时是否回避与已播曲目同名的歌（独立于上面的身份判定）
   shuffleRedo: number[]; // 随机模式「下一曲」回退栈：上一曲压入当前曲，下一曲优先弹回（先入后出）
   sessionRestored: boolean; // 本次加载是否从本地快照恢复了播放队列
+  progress: number; // 虚拟播放进度（秒）：UI 与跨端同步的唯一真相；媒体只在播放/用户 seek 时落地
+  pendingSeek: { id: string; t: number; duration: number | null } | null; // 媒体元数据未到位时待应用的恢复进度（仅展示/首次定位用）
+  durationHint: number | null; // 已知时长兑底（目录时长/历史元数据），媒体 duration 不可用时用作展示与定位基准
   lyricsOpen: boolean; // 歌词面板开关
 }>({
   error: "",
@@ -293,6 +299,9 @@ export const player = $state<{
   shuffleSkipSameTitle: true,
   shuffleRedo: [],
   sessionRestored: false,
+  progress: 0,
+  pendingSeek: null,
+  durationHint: null,
   lyricsOpen: false,
 });
 
@@ -476,18 +485,24 @@ export function unregisterVideoElement(): void {
   player.mediaEpoch += 1;
 }
 
-/** 视频轨要换到（或换回）当前媒体的元素：切源但保留进度与播放意图。 */
+/**
+ * 视频轨要换到（或换回）当前媒体的元素：只在媒体已落地或正在播放时切源；
+ * 被动恢复（虚拟进度层）不会因为挂载画面组件而触发下载。
+ */
 function rebindMediaElement(): void {
   const t = player.track;
   if (!t) return;
   const target = currentMedia();
   if (gAudio.__anyunBound === target) return;
   const previous = gAudio.__anyunBound;
+  const previous_landed =
+    previous !== undefined && !!previous.src && landedTrackId === t.audio.id;
+  const wasPlaying = previous ? !previous.paused : player.playing;
+  const active = previous_landed || wasPlaying || player.playing;
   const position =
     previous && Number.isFinite(previous.currentTime)
       ? previous.currentTime
-      : 0;
-  const wasPlaying = previous ? !previous.paused : player.playing;
+      : player.progress;
   const rate = player.playbackRate;
   gAudio.__anyunBound = target;
   if (previous) {
@@ -498,9 +513,15 @@ function rebindMediaElement(): void {
     }
     previous.removeAttribute?.("src");
   }
+  if (!active) {
+    // 未落地：保持空源，等用户播放/seek 时由 ensureMediaLanded 落地。
+    landedTrackId = null;
+    return;
+  }
   target.playbackRate = rate;
   target.src = audioUrl(t.audio.opus);
   target.load();
+  landedTrackId = t.audio.id;
   target.addEventListener(
     "loadedmetadata",
     () => {
@@ -532,6 +553,7 @@ function bindMediaEvents(el: PlayerMedia): void {
     gAudio.__anyunSyncSleep?.();
     void gAudio.__anyunSleepAudio?.resume();
     if (el.paused) return;
+    stopRemoteProgressExtrapolation();
     player.playing = true;
     setMediaPlaybackState("playing");
     notifySessionSync("progress-now");
@@ -546,8 +568,260 @@ function bindMediaEvents(el: PlayerMedia): void {
     setMediaPlaybackState("paused");
     notifySessionSync("progress-now");
   });
-  el.addEventListener("seeked", () => notifySessionSync("progress-now"));
-  el.addEventListener("timeupdate", () => saveSessionProgress());
+  el.addEventListener("seeked", () => {
+    if (!el.paused && Number.isFinite(el.currentTime))
+      player.progress = el.currentTime;
+    notifySessionSync("progress-now");
+  });
+  el.addEventListener("timeupdate", () => {
+    if (!el.paused && Number.isFinite(el.currentTime))
+      player.progress = el.currentTime;
+    saveSessionProgress();
+  });
+  el.addEventListener("loadedmetadata", () => consumePendingSeek(el));
+}
+
+/** Apply (and clear) a pending restore seek once the media knows its duration. */
+function consumePendingSeek(el: PlayerMedia): void {
+  const pending = player.pendingSeek;
+  if (!pending) return;
+  const cur = player.track;
+  if (!cur || cur.audio.id !== pending.id) {
+    player.pendingSeek = null;
+    return;
+  }
+  player.pendingSeek = null;
+  if (!(pending.t > 0)) return;
+  const d = Number.isFinite(el.duration) ? el.duration : 0;
+  if (d > 0) player.durationHint = d;
+  try {
+    el.currentTime =
+      d > 0 ? Math.min(pending.t, Math.max(0, d - 0.5)) : pending.t;
+  } catch {
+    /* 少数 UA 拒绝写进度 */
+  }
+}
+
+function validDuration(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : null;
+}
+
+/** Re-bind the fallback duration to the current track (null when unknown). */
+function bindTrackDuration(
+  audio: { duration: number | null } | null | undefined,
+): void {
+  player.durationHint = validDuration(audio?.duration);
+}
+
+function rememberPendingSeek(
+  id: string,
+  t: number,
+  duration: number | null,
+): void {
+  const prev = player.pendingSeek;
+  const sameTrack = prev?.id === id;
+  const picked =
+    validDuration(duration) ??
+    (sameTrack
+      ? (validDuration(prev?.duration) ?? player.durationHint ?? null)
+      : null);
+  if (picked !== null) player.durationHint = picked;
+  player.pendingSeek = {
+    id,
+    t: Number.isFinite(t) && t > 0 ? t : 0,
+    duration: picked,
+  };
+}
+
+/** 远端正在播放时的本地外推锚点：显示值 = anchorT + (本机经过时间) × 倍速。 */
+let remoteProgressAnchor: {
+  id: string;
+  anchorT: number;
+  anchorAt: number;
+  rate: number;
+} | null = null;
+let remoteProgressTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopRemoteProgressExtrapolation(): void {
+  remoteProgressAnchor = null;
+  if (remoteProgressTimer !== null) {
+    clearInterval(remoteProgressTimer);
+    remoteProgressTimer = null;
+  }
+}
+
+/** 按本机时钟推进外推到 player.progress；不写快照、不触发同步事件（不是本地活动）。 */
+function tickRemoteProgress(now = Date.now()): void {
+  const anchor = remoteProgressAnchor;
+  if (!anchor) return;
+  const cur = player.track;
+  if (!cur || cur.audio.id !== anchor.id) {
+    stopRemoteProgressExtrapolation();
+    return;
+  }
+  const elapsed = Math.max(0, now - anchor.anchorAt) / 1000;
+  // 倍速会随 queue 同步，外推不能停在锚点创建时的旧值：变化时以当前位置重设锚点（位置连续，不跳变）。
+  const liveRate =
+    Number.isFinite(player.playbackRate) && player.playbackRate > 0
+      ? player.playbackRate
+      : 1;
+  if (liveRate !== anchor.rate) {
+    anchor.anchorT = anchor.anchorT + elapsed * anchor.rate;
+    anchor.anchorAt = now;
+    anchor.rate = liveRate;
+  }
+  const value = anchor.anchorT + ((now - anchor.anchorAt) / 1000) * anchor.rate;
+  const limit =
+    validDuration(player.durationHint) ?? validDuration(cur.audio.duration);
+  if (limit !== null && value >= limit) {
+    player.progress = limit;
+    stopRemoteProgressExtrapolation();
+    return;
+  }
+  player.progress = value;
+}
+
+/** 测试用：按给定本机时钟推进外推，不依赖真实定时器。 */
+export function __tickRemoteProgressForTest(now: number): void {
+  tickRemoteProgress(now);
+}
+
+function startRemoteProgressExtrapolation(
+  id: string,
+  t: number,
+  playing: boolean,
+): void {
+  if (!playing) {
+    stopRemoteProgressExtrapolation();
+    return;
+  }
+  const rate =
+    Number.isFinite(player.playbackRate) && player.playbackRate > 0
+      ? player.playbackRate
+      : 1;
+  remoteProgressAnchor = { id, anchorT: t, anchorAt: Date.now(), rate };
+  if (remoteProgressTimer === null && typeof setInterval === "function") {
+    remoteProgressTimer = setInterval(() => tickRemoteProgress(), 250);
+  }
+}
+
+/** Seek the current track: always updates the virtual progress; only touches media when landed. */
+export function seekCurrentTo(t: number): boolean {
+  const cur = player.track;
+  if (!cur || !Number.isFinite(t) || t < 0) return false;
+  stopRemoteProgressExtrapolation();
+  const a = getAudio();
+  const d = Number.isFinite(a.duration) ? a.duration : 0;
+  const landed = landedTrackId === cur.audio.id && !!a.src;
+  player.progress = t;
+  if (landed && (d > 0 || usesNativeAudio())) {
+    if (d > 0) player.durationHint = d;
+    try {
+      a.currentTime = d > 0 ? Math.min(t, Math.max(0, d - 0.5)) : t;
+    } catch {
+      /* 少数 UA 拒绝写进度 */
+    }
+    player.pendingSeek = null;
+    return true;
+  }
+  const prev = player.pendingSeek;
+  const sameTrack = prev?.id === cur.audio.id;
+  const picked =
+    validDuration(cur.audio.duration) ??
+    (sameTrack
+      ? (validDuration(prev?.duration) ?? player.durationHint ?? null)
+      : null);
+  if (picked !== null) player.durationHint = picked;
+  player.pendingSeek = { id: cur.audio.id, t, duration: picked };
+  return false;
+}
+
+/** Media element currently holds the landed track (src+load done). */
+let landedTrackId: string | null = null;
+
+/** Detach any loaded source so passive restore never downloads or plays media. */
+function releaseMediaSource(): void {
+  for (const el of [gAudio.__anyunAudio, gAudio.__anyunVideo]) {
+    if (!el) continue;
+    try {
+      el.pause();
+    } catch {
+      /* ignore */
+    }
+    try {
+      el.removeAttribute("src");
+      el.load();
+    } catch {
+      /* ignore */
+    }
+  }
+  landedTrackId = null;
+}
+
+/** Make sure media is loaded for the current track at virtual progress (no autoplay). */
+export function ensureMediaLanded(): void {
+  const t = player.track;
+  if (!t) return;
+  const a = currentMedia();
+  if (landedTrackId === t.audio.id && a.src) {
+    // Already landed; align media to virtual progress if paused and stale.
+    if (a.paused) {
+      const d = Number.isFinite(a.duration) ? a.duration : 0;
+      if (d > 0 && Math.abs(a.currentTime - player.progress) > 0.25) {
+        try {
+          a.currentTime = Math.min(player.progress, Math.max(0, d - 0.5));
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    return;
+  }
+  bindTrackDuration(t.audio);
+  if (gAudio.__anyunBound && gAudio.__anyunBound !== a) {
+    try {
+      gAudio.__anyunBound.pause();
+    } catch {
+      /* 忽略 */
+    }
+  }
+  gAudio.__anyunBound = a;
+  a.pause();
+  a.src = audioUrl(t.audio.opus);
+  const target =
+    Number.isFinite(player.progress) && player.progress > 0
+      ? player.progress
+      : 0;
+  const picked = validDuration(t.audio.duration) ?? player.durationHint;
+  player.pendingSeek = { id: t.audio.id, t: target, duration: picked };
+  landedTrackId = t.audio.id;
+  a.load();
+}
+
+/** User-initiated play/pause toggle. Loads media on demand at the virtual progress. */
+export function togglePlayback(): void {
+  const t = player.track;
+  if (!t) return;
+  const a = getAudio();
+  if (a.paused) {
+    stopRemoteProgressExtrapolation(); // 本地开始播放：由媒体接管进度
+    // 被动恢复后媒体未落地，点击起播会先加载：立即给出加载反馈（事件到达后由 play/canplay 清除）。
+    player.loading = true;
+    ensureMediaLanded();
+    a.play().catch((e) => {
+      if (player.track?.queueEntryId !== t.queueEntryId) return;
+      player.loading = false;
+      player.playing = false;
+      player.error =
+        e?.name === "NotAllowedError"
+          ? "队列已就绪，点击播放"
+          : e?.message || "播放未能开始，请点击播放重试";
+    });
+  } else {
+    a.pause();
+  }
 }
 
 /** 当前该用哪个媒体元素：视频轨且画面组件已挂载 → <video>，否则音频单例。 */
@@ -632,11 +906,17 @@ if (
 function playCurrent() {
   player.error = "";
   const t = player.playlist[player.pos];
+  stopRemoteProgressExtrapolation();
   if (!t) {
     player.track = null;
+    player.pendingSeek = null;
+    player.progress = 0;
     return;
   }
   player.track = t;
+  player.pendingSeek = null;
+  player.progress = 0;
+  bindTrackDuration(t.audio);
   player.loading = true;
   const a = getAudio(); // Resume a suspended gain graph within the track-selection gesture.
   if (gAudio.__anyunBound && gAudio.__anyunBound !== a) {
@@ -648,6 +928,7 @@ function playCurrent() {
   }
   gAudio.__anyunBound = a;
   a.src = audioUrl(t.audio.opus);
+  landedTrackId = t.audio.id;
   a.load();
   a.play().catch((e) => {
     if (player.track?.queueEntryId !== t.queueEntryId) return;
@@ -889,6 +1170,11 @@ export function clearQueue() {
   player.playedTitles = [];
   player.shuffleRedo = [];
   player.sessionRestored = false;
+  player.progress = 0;
+  player.pendingSeek = null;
+  player.durationHint = null;
+  landedTrackId = null;
+  stopRemoteProgressExtrapolation();
   nativeQueueMapped = true;
 
   setMediaPlaybackState("none");
@@ -1115,12 +1401,11 @@ type SessionSnapshot = {
 
 function collectSnapshot(updatedAt = Date.now()): SessionSnapshot | null {
   if (player.playlist.length === 0) return null;
-  const a = usesNativeAudio() ? nativeAudio : gAudio.__anyunAudio;
   return {
     v: 2,
     queue: JSON.parse(JSON.stringify(player.playlist)),
     cur: player.pos,
-    t: a && Number.isFinite(a.currentTime) ? a.currentTime : 0,
+    t: Number.isFinite(player.progress) ? player.progress : 0,
     shuffle: player.mode === "random",
     mode: player.mode,
     skipSame: player.shuffleSkipSameTitle,
@@ -1340,24 +1625,16 @@ export function initSession() {
       player.sessionRestored = true;
       if (cur >= 0) {
         player.track = tracks[cur];
-        const a = ensureAudio();
-        a.pause();
+        bindTrackDuration(tracks[cur].audio);
+        // 虚拟进度层：只恢复进度显示，不加载媒体（用户点播放时才落地）。
+        player.progress = Number.isFinite(snap.t) && snap.t > 0 ? snap.t : 0;
         player.playing = false;
-        a.src = audioUrl(tracks[cur].audio.opus);
-        const t0 = Number.isFinite(snap.t) && snap.t > 0 ? snap.t : 0;
-        const onMeta = () => {
-          a.removeEventListener("loadedmetadata", onMeta);
-          try {
-            const d = Number.isFinite(a.duration) ? a.duration : 0;
-            a.currentTime = d > 0 ? Math.min(t0, Math.max(0, d - 0.5)) : t0;
-          } catch {
-            /* 忽略 */
-          }
-          setMediaPlaybackState("paused");
-        };
-        a.addEventListener("loadedmetadata", onMeta);
-        a.load();
-        // 不调用 play()：刷新后保持暂停，等用户点播放
+        player.loading = false;
+        landedTrackId = null;
+        releaseMediaSource();
+        setMediaPlaybackState("paused");
+      } else {
+        player.progress = 0;
       }
       // Queue snapshots are independent of catalog loading.
     } else {
@@ -1381,6 +1658,8 @@ export interface SyncedPlaybackState {
   queue: Track[];
   cur: number;
   t: number;
+  /** 远端当前是否为播放态；true 时本地按本机时钟外推进度显示。 */
+  playing?: boolean;
   mode: PlayMode;
   skipSame: boolean;
   dedup: boolean;
@@ -1445,33 +1724,55 @@ export function applySyncedState(state: SyncedPlaybackState): void {
   }
 
   if (cur >= 0) {
-    const a = ensureAudio();
-    a.pause();
-    a.src = audioUrl(tracks[cur].audio.opus);
-    const t0 = Number.isFinite(state.t) && state.t > 0 ? state.t : 0;
-    const onMeta = () => {
-      a.removeEventListener("loadedmetadata", onMeta);
-      try {
-        const d = Number.isFinite(a.duration) ? a.duration : 0;
-        a.currentTime = d > 0 ? Math.min(t0, Math.max(0, d - 0.5)) : t0;
-      } catch {
-        /* ignore */
-      }
-      setMediaPlaybackState("paused");
-    };
-    a.addEventListener("loadedmetadata", onMeta);
-    a.load();
+    bindTrackDuration(tracks[cur].audio);
+    // 虚拟进度层：应用远端状态只更新虚拟进度，不加载/不 seek 媒体，避免被动端产生媒体事件回写云端。
+    const t = Number.isFinite(state.t) && state.t > 0 ? state.t : 0;
+    player.progress = t;
+    player.pendingSeek = null;
+    player.playing = false;
+    player.loading = false;
+    landedTrackId = null;
+    releaseMediaSource();
+    setMediaPlaybackState("paused");
+    // 远端在播：展示值按本机时钟继续上涨，不依赖心跳推送。
+    startRemoteProgressExtrapolation(
+      tracks[cur].audio.id,
+      t,
+      state.playing === true,
+    );
   } else {
+    stopRemoteProgressExtrapolation();
+    player.progress = 0;
+    player.pendingSeek = null;
+    player.durationHint = null;
+    landedTrackId = null;
+    releaseMediaSource();
     setMediaPlaybackState("none");
   }
   writeSessionSnapshot(state.updatedAt);
 }
 
-/** Apply a remote paused progress reading to the current (already matching) track. */
+/** Apply a remote playback-rate change to the current queue (virtual only, no sync hook). */
+export function applySyncedRate(rate: number, updatedAt: number): boolean {
+  if (!Number.isFinite(rate) || rate <= 0) return false;
+  const v = clampRate(rate);
+  if (player.playbackRate === v) return true;
+  player.playbackRate = v;
+  try {
+    window.localStorage.setItem(RATE_KEY, String(v));
+  } catch {
+    /* optional */
+  }
+  writeSessionSnapshot(updatedAt);
+  return true;
+}
+
+/** Apply a remote progress reading to the current (already matching) track (virtual only). */
 export function applySyncedProgress(
   id: string | null,
   t: number,
   updatedAt: number,
+  playing = false,
 ): boolean {
   if (sessionSaveTimer) {
     clearTimeout(sessionSaveTimer);
@@ -1480,38 +1781,26 @@ export function applySyncedProgress(
   const current = player.track;
   if (!id || !current || current.audio.id !== id) return false;
   if (!Number.isFinite(t) || t < 0) return false;
-  const media = getAudio();
-  if (!media.paused) return false; // never yank a locally playing device
-  let saved = false;
-  const apply = () => {
-    try {
-      const d = Number.isFinite(media.duration) ? media.duration : 0;
-      media.currentTime = d > 0 ? Math.min(t, Math.max(0, d - 0.5)) : t;
-    } catch {
-      /* ignore */
-    }
-    saved = true;
-    writeSessionSnapshot(updatedAt);
-  };
-  if (Number.isFinite(media.duration) && media.duration > 0) apply();
-  else {
-    const onMeta = () => {
-      media.removeEventListener("loadedmetadata", onMeta);
-      apply();
-    };
-    media.addEventListener("loadedmetadata", onMeta);
-  }
-  return saved || true;
+  if (player.playing) return false; // never yank a locally playing device
+  player.progress = t;
+  startRemoteProgressExtrapolation(id, t, playing);
+  writeSessionSnapshot(updatedAt);
+  return true;
 }
 
 /** 停掉当前曲并清空当前项（不清队列）：URL 范围接管等场景用 */
 export function stopCurrent() {
   const a = gAudio.__anyunBound ?? getAudio();
+  stopRemoteProgressExtrapolation();
   a.pause();
   a.removeAttribute("src");
   player.track = null;
   player.pos = -1;
   a.load();
+  player.progress = 0;
+  player.pendingSeek = null;
+  player.durationHint = null;
+  landedTrackId = null;
   player.loading = false;
   setMediaPlaybackState("none");
   scheduleSessionSave();

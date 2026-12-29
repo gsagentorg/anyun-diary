@@ -143,11 +143,10 @@ assert.equal(m.player.mode, "repeat-one");
 assert.equal(m.player.playbackRate, 1.5);
 assert.equal(store.get("anyun-play-mode"), "repeat-one");
 assert.equal(store.get("anyun-rate"), "1.5");
-assert.equal(
-  m.getAudio().currentTime,
-  42,
-  "seeked to saved position after metadata",
-);
+// Virtual progress layer: passive apply must NOT load or seek the media element.
+assert.equal(m.player.progress, 42, "virtual progress restored");
+assert.equal(m.getAudio().currentTime, 0, "passive apply does not seek media");
+assert.equal(m.getAudio().src, "", "passive apply does not load media source");
 const localSnap = JSON.parse(store.get("anyun-session-v2"));
 assert.equal(localSnap.t, 42);
 assert.equal(
@@ -157,15 +156,52 @@ assert.equal(
 );
 assert.equal(m.readLocalSessionUpdatedAt(), 12345);
 
-// Remote progress seeks the matching paused track and keeps remote timestamp.
+// Remote progress updates virtual progress for the matching track only.
 assert.equal(m.applySyncedProgress("b", 55, 12400), true);
-assert.equal(m.getAudio().currentTime, 55);
+assert.equal(m.player.progress, 55);
+assert.equal(
+  m.getAudio().currentTime,
+  0,
+  "remote progress does not seek media either",
+);
 assert.equal(m.readLocalSessionUpdatedAt(), 12400);
 assert.equal(
   m.applySyncedProgress("a", 55, 12500),
   false,
   "other track id ignored",
 );
+
+// Remote playing progress: the display extrapolates on the local clock using the
+// synced playback rate (1.5x, applied from the queue payload above), stops
+// extrapolating once paused, and clamps at the track duration.
+const anchorNow = Date.now();
+m.applySyncedProgress("b", 60, 12600, true);
+m.__tickRemoteProgressForTest(anchorNow + 10000);
+assert.ok(
+  Math.abs(m.player.progress - 75) < 0.5,
+  "extrapolates at the synced playback rate (1.5x)",
+);
+assert.equal(m.getAudio().currentTime, 0, "extrapolation never touches media");
+// Rate changes while extrapolating: the next tick re-anchors at the current position
+// and continues at the new rate (playbackRate is synced with the queue). The re-anchor
+// happens on tick, so it lags by at most one tick interval.
+assert.equal(m.applySyncedRate(2, 12650), true);
+assert.equal(m.player.playbackRate, 2);
+m.__tickRemoteProgressForTest(anchorNow + 15000);
+assert.ok(
+  Math.abs(m.player.progress - 82.5) < 0.5,
+  "extrapolation re-anchors at the rate change (60 + 15s * 1.5x)",
+);
+m.__tickRemoteProgressForTest(anchorNow + 20000);
+assert.ok(
+  Math.abs(m.player.progress - 92.5) < 0.5,
+  "extrapolation continues at the new rate (82.5 + 5s * 2x)",
+);
+m.__tickRemoteProgressForTest(anchorNow + 600000);
+assert.equal(m.player.progress, 100, "extrapolation clamps at track duration");
+assert.equal(m.applySyncedProgress("b", 20, 12700, false), true);
+m.__tickRemoteProgressForTest(anchorNow + 700000);
+assert.equal(m.player.progress, 20, "paused remote does not extrapolate");
 
 // Catalog hydration fills lyrics without changing queue identity.
 const oldId = m.player.playlist[0].queueEntryId;

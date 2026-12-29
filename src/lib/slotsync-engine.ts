@@ -1,11 +1,17 @@
+import { ConvergedError } from "@slot-sync/slotsyncjs";
 import {
   PROGRESS_SLOT,
   QUEUE_SLOT,
   buildProgressPayload,
   buildQueuePayload,
   encodePayload,
+  mergeProgressPayload,
+  mergeQueuePayload,
   parseProgressPayload,
   parseQueuePayload,
+  progressTargetsSameQueue,
+  queueContentEquals,
+  queueShapeEquals,
   type LocalProgressState,
   type LocalQueueState,
   type ProgressPayload,
@@ -35,6 +41,14 @@ export interface SlotSyncEventSource {
   };
   get(sid: string): Promise<Uint8Array | null>;
   put(sid: string, value: string | Uint8Array): Promise<void>;
+  /** Optimistic read-modify-write added in slotsyncjs 0.1.0-alpha.0; absent in older clients. */
+  putConditional?(
+    sid: string,
+    merge: (
+      old: string | Uint8Array | null,
+      attempts: number,
+    ) => string | Uint8Array | Promise<string | Uint8Array>,
+  ): Promise<void>;
   subscribe(
     sid: string,
     listener: (value: Uint8Array | null) => void,
@@ -51,6 +65,8 @@ export interface CloudSyncEngineOptions {
   getLocalUpdatedAt?: () => number;
   applyQueue: (payload: QueuePayload, progress: ProgressPayload | null) => void;
   applyProgress: (payload: ProgressPayload) => void;
+  /** Apply only the remote playback rate (rate-only queue change while active). */
+  applyRate?: (rate: number, updatedAt: number) => void;
   loadDirty?: () => { queue: boolean; progress: boolean };
   saveDirty?: (dirty: { queue: boolean; progress: boolean }) => void;
   onChange?: (status: Readonly<CloudSyncStatus>) => void;
@@ -64,7 +80,8 @@ export interface CloudSyncEngineOptions {
 
 const DEFAULT_DEBOUNCE_MS = 500;
 const DEFAULT_PROGRESS_DEBOUNCE_MS = 150;
-const DEFAULT_HEARTBEAT_MS = 30_000;
+// 被动端按本机时钟外推进度，心跳只做漂移校正/丢包兑底，不必频繁写。
+const DEFAULT_HEARTBEAT_MS = 15_000;
 const DEFAULT_WRITER_WINDOW_MS = 60_000;
 
 function errorText(error: unknown, fallback: string): string {
@@ -107,10 +124,16 @@ export class CloudSyncEngine {
   private progressRevision = 0;
   private lastActivityAt = 0;
   private lastProgressSentAt = 0;
+  /** Last time a heartbeat/checkpoint was attempted (write OR converge); throttles retries. */
+  private lastHeartbeatAt = 0;
   private lastQueueUpdatedAt = 0;
   private remoteQueue: QueuePayload | null = null;
   private remoteProgress: ProgressPayload | null = null;
   private lastAppliedRemoteQueueUpdatedAt = 0;
+  private lastAppliedRemoteProgressUpdatedAt = 0;
+  /** Remote payload that won a conditional-write conflict; applied after the write settles. */
+  private convergedQueue: QueuePayload | null = null;
+  private convergedProgress: ProgressPayload | null = null;
   private status: CloudSyncStatus = {
     phase: "idle",
     auth: "anonymous",
@@ -141,11 +164,12 @@ export class CloudSyncEngine {
 
   private authStatus(): CloudSyncAuth {
     const raw = this.options.client.auth.status;
-    return raw === "authenticated"
-      ? "authenticated"
-      : raw === "expired"
-        ? "expired"
-        : "anonymous";
+    // The SDK reports 'expired' whenever an access token is due for refresh while a refresh
+    // token exists (it treats the last 60s before expiry as expired). Requests refresh
+    // transparently, so 'expired' must stay syncable — gating writes on 'authenticated' here
+    // would stop every request (and therefore the refresh) once the token nears expiry.
+    // Real expiry arrives as the SDK's auth-expired event, which clears tokens → 'anonymous'.
+    return raw === "anonymous" ? "anonymous" : "authenticated";
   }
 
   private emit(patch: Partial<CloudSyncStatus>): void {
@@ -191,6 +215,15 @@ export class CloudSyncEngine {
       now - this.lastActivityAt <
         (this.options.writerWindowMs ?? DEFAULT_WRITER_WINDOW_MS)
     );
+  }
+
+  /**
+   * Inbound guard: keep local state only while actually playing or with unsynced local edits.
+   * The interaction window must NOT block inbound updates — a device that just paused stays
+   * "active" for 60s but is no longer the writer, so it must still follow the other device.
+   */
+  private shouldKeepLocalState(): boolean {
+    return this.isLocallyPlaying() || this.queueDirty || this.progressDirty;
   }
 
   private attachEvents(): void {
@@ -311,9 +344,22 @@ export class CloudSyncEngine {
       const local = this.options.getQueue();
       const localUpdatedAt = this.options.getLocalUpdatedAt?.() ?? 0;
       const localDirty = this.queueDirty || this.progressDirty;
+      // Re-upload a queue only when it actually differs from the cloud copy. Local snapshot
+      // timestamps are just wall-clock saves; they must not bump the queue version, otherwise
+      // the other device's `queueUpdatedAt` drifts and every progress write converges forever.
+      const localPayload =
+        local.playlist.length > 0
+          ? buildQueuePayload(
+              local,
+              this.options.deviceId,
+              remoteQueue.updatedAt,
+            )
+          : null;
+      const sameQueue =
+        localPayload !== null && queueContentEquals(localPayload, remoteQueue);
       const localWins =
-        localDirty ||
-        (local.playlist.length > 0 && localUpdatedAt > remoteQueue.updatedAt);
+        (localDirty && !sameQueue) ||
+        (!sameQueue && localUpdatedAt > remoteQueue.updatedAt);
       if (localWins) {
         this.lastActivityAt = this.now();
         this.queueDirty = true;
@@ -321,7 +367,13 @@ export class CloudSyncEngine {
         this.persistDirty();
         await this.flushNow({ force: true });
       } else {
+        // Same queue locally: adopt the remote version id so progress writes target it.
         this.applyRemoteQueue(remoteQueue, this.progressForQueue(remoteQueue));
+        if (this.queueDirty || this.progressDirty) {
+          this.queueDirty = false;
+          this.progressDirty = false;
+          this.persistDirty();
+        }
       }
     } else if (this.options.getQueue().playlist.length > 0) {
       // First device with local state and an empty cloud namespace: upload it.
@@ -340,7 +392,7 @@ export class CloudSyncEngine {
   private startTimers(): void {
     if (this.options.autoFlush === false) return;
     if (this.heartbeatTimer === null) {
-      this.heartbeatTimer = setInterval(() => this.tick(), 5000);
+      this.heartbeatTimer = setInterval(() => this.tick(), 1000);
     }
   }
 
@@ -382,6 +434,10 @@ export class CloudSyncEngine {
   ): void {
     this.applying = true;
     try {
+      // Re-applying the same cloud revision is not a sync: keep the displayed time stable.
+      const unchanged =
+        queue.updatedAt === this.lastAppliedRemoteQueueUpdatedAt &&
+        progress === null;
       this.options.applyQueue(queue, progress);
       this.lastAppliedRemoteQueueUpdatedAt = queue.updatedAt;
       this.lastQueueUpdatedAt = queue.updatedAt;
@@ -390,6 +446,7 @@ export class CloudSyncEngine {
       this.progressDirty = false;
       this.persistDirty();
       this.clearError();
+      if (!unchanged) this.emit({ lastSyncedAt: this.now() });
     } catch (error) {
       this.setError(errorText(error, "应用云端状态失败"));
     } finally {
@@ -397,12 +454,26 @@ export class CloudSyncEngine {
     }
   }
 
+  /** Adopt only the remote playback rate (rate-only queue change while this device is active). */
+  private adoptRemoteRate(queue: QueuePayload): void {
+    if (queue.rate === this.options.getQueue().rate) return;
+    try {
+      this.options.applyRate?.(queue.rate, queue.updatedAt);
+    } catch (error) {
+      this.setError(errorText(error, "应用云端播放倍速失败"));
+    }
+  }
+
   private applyRemoteProgress(progress: ProgressPayload): void {
+    // Duplicate delivery of the revision we already applied must not bump the timestamp.
+    if (progress.updatedAt === this.lastAppliedRemoteProgressUpdatedAt) return;
     this.applying = true;
     try {
       this.options.applyProgress(progress);
+      this.lastAppliedRemoteProgressUpdatedAt = progress.updatedAt;
       this.lastActivityAt = 0;
       this.clearError();
+      this.emit({ lastSyncedAt: this.now() });
     } catch (error) {
       this.setError(errorText(error, "应用云端播放进度失败"));
     } finally {
@@ -424,14 +495,63 @@ export class CloudSyncEngine {
         this.lastQueueUpdatedAt,
         payload.updatedAt,
       );
+      this.lastAppliedRemoteQueueUpdatedAt = Math.max(
+        this.lastAppliedRemoteQueueUpdatedAt,
+        payload.updatedAt,
+      );
       return;
     }
-    if (this.isWriterActive() || this.queueDirty) {
+    // A write in flight or queued local change means our queue is the intended one.
+    if (this.shouldKeepLocalState()) {
+      // But if the cloud queue holds the same content (e.g. another device re-saved the same
+      // queue), adopt its version id silently so progress writes keep matching it.
+      const local = this.options.getQueue();
+      const localPayload =
+        local.playlist.length > 0
+          ? buildQueuePayload(local, this.options.deviceId, payload.updatedAt)
+          : null;
+      if (
+        localPayload &&
+        queueContentEquals(localPayload, payload) &&
+        !this.queueDirty
+      ) {
+        this.lastQueueUpdatedAt = Math.max(
+          this.lastQueueUpdatedAt,
+          payload.updatedAt,
+        );
+        this.lastAppliedRemoteQueueUpdatedAt = Math.max(
+          this.lastAppliedRemoteQueueUpdatedAt,
+          payload.updatedAt,
+        );
+        this.remoteQueue = payload;
+        return;
+      }
+      if (
+        localPayload &&
+        queueShapeEquals(localPayload, payload) &&
+        !this.queueDirty
+      ) {
+        // Only the playback rate differs (e.g. the follower changed speed while this
+        // device is playing): adopt the rate and the remote revision silently so
+        // progress writes keep matching the cloud queue version.
+        this.adoptRemoteRate(payload);
+        this.lastQueueUpdatedAt = Math.max(
+          this.lastQueueUpdatedAt,
+          payload.updatedAt,
+        );
+        this.lastAppliedRemoteQueueUpdatedAt = Math.max(
+          this.lastAppliedRemoteQueueUpdatedAt,
+          payload.updatedAt,
+        );
+        this.remoteQueue = payload;
+        return;
+      }
       this.emit({ notice: "其他设备已更新播放状态，可点「从云端恢复」应用" });
       return;
     }
     if (payload.updatedAt === this.lastAppliedRemoteQueueUpdatedAt) return;
-    this.applyRemoteQueue(payload, this.progressForQueue(payload));
+    const p = this.progressForQueue(payload);
+    this.applyRemoteQueue(payload, p);
   }
 
   private handleRemoteProgress(bytes: Uint8Array | null): void {
@@ -444,7 +564,7 @@ export class CloudSyncEngine {
     this.remoteProgress = payload;
     if (this.starting) return;
     if (payload.writer === this.options.deviceId) return;
-    if (this.isWriterActive() || this.queueDirty) return;
+    if (this.shouldKeepLocalState()) return;
     const queue = this.remoteQueue;
     if (!queue || payload.queueUpdatedAt !== queue.updatedAt) return;
     const local = this.options.getQueue();
@@ -456,16 +576,21 @@ export class CloudSyncEngine {
 
   /** Called from player hooks. Mirrors local mutations into the cloud state. */
   handleLocalEvent(kind: LocalSyncEventKind): void {
-    if (!this.started || this.applying || this.authStatus() !== "authenticated")
+    if (
+      !this.started ||
+      this.applying ||
+      this.authStatus() !== "authenticated"
+    ) {
       return;
+    }
     if (kind === "flush") {
       // Flushing must not make a read-only device look like an active writer.
       void this.flushNow({ force: false });
       return;
     }
     const now = this.now();
-    this.lastActivityAt = now;
     if (kind === "queue") {
+      this.lastActivityAt = now;
       this.queueDirty = true;
       this.queueRevision += 1;
       this.progressDirty = true;
@@ -475,6 +600,7 @@ export class CloudSyncEngine {
       return;
     }
     if (kind === "progress-now") {
+      this.lastActivityAt = now;
       this.progressDirty = true;
       this.progressRevision += 1;
       this.persistDirty();
@@ -483,15 +609,23 @@ export class CloudSyncEngine {
       );
       return;
     }
+    // Throttled checkpoint from timeupdate: only an actually playing device counts as writer.
+    if (!this.isWriterActive(now)) return;
     const heartbeat = this.options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
-    if (now - this.lastProgressSentAt < heartbeat) return;
+    if (
+      now - Math.max(this.lastHeartbeatAt, this.lastProgressSentAt) <
+      heartbeat
+    )
+      return;
+    this.lastHeartbeatAt = now;
+    this.lastActivityAt = now;
     this.progressDirty = true;
     this.progressRevision += 1;
     this.persistDirty();
     this.scheduleFlush(0);
   }
 
-  /** 5s timer entry point: emits a heartbeat while this device is actually playing. */
+  /** 1s timer entry point: emits a heartbeat while this device is actually playing. */
   tick(): void {
     if (!this.started || this.applying || this.authStatus() !== "authenticated")
       return;
@@ -499,7 +633,12 @@ export class CloudSyncEngine {
     if (!this.isLocallyPlaying()) return;
     const heartbeat = this.options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
     const now = this.now();
-    if (now - this.lastProgressSentAt < heartbeat) return;
+    if (
+      now - Math.max(this.lastHeartbeatAt, this.lastProgressSentAt) <
+      heartbeat
+    )
+      return;
+    this.lastHeartbeatAt = now;
     this.lastActivityAt = now;
     this.progressDirty = true;
     this.progressRevision += 1;
@@ -531,6 +670,9 @@ export class CloudSyncEngine {
       const needInitialQueue =
         this.lastQueueUpdatedAt === 0 && localQueue.playlist.length > 0;
       let wroteQueue = false;
+      let wroteProgress = false;
+      this.convergedQueue = null;
+      this.convergedProgress = null;
       if (
         queueChanged ||
         needInitialQueue ||
@@ -544,15 +686,35 @@ export class CloudSyncEngine {
           this.options.deviceId,
           Math.max(now, this.lastQueueUpdatedAt + 1),
         );
-        await this.options.client.put(QUEUE_SLOT, encodePayload(payload));
-        this.lastQueueUpdatedAt = payload.updatedAt;
-        queueUpdatedAt = payload.updatedAt;
-        this.remoteQueue = payload;
-        wroteQueue = true;
-        if (rev === this.queueRevision) this.queueDirty = false;
+        const result = await this.putMerged(QUEUE_SLOT, payload, (remote) =>
+          mergeQueuePayload(payload, remote),
+        );
+        if (result.wrote) {
+          this.lastQueueUpdatedAt = payload.updatedAt;
+          queueUpdatedAt = payload.updatedAt;
+          this.remoteQueue = payload;
+          wroteQueue = true;
+          if (rev === this.queueRevision) this.queueDirty = false;
+        } else if (result.remote) {
+          // Another device's queue won the race; adopt its revision for the progress write.
+          const remote = result.remote;
+          this.lastQueueUpdatedAt = Math.max(
+            this.lastQueueUpdatedAt,
+            remote.updatedAt,
+          );
+          queueUpdatedAt = remote.updatedAt;
+          this.remoteQueue = remote;
+          this.convergedQueue = remote;
+          if (rev === this.queueRevision) this.queueDirty = false;
+        }
         this.persistDirty();
       }
-      if (this.progressDirty || force || wroteQueue || needInitialQueue) {
+      // If the queue write converged on another device's payload, this device is not the writer:
+      // adopt the remote queue/progress instead of pushing our own (possibly stale) progress.
+      if (
+        !this.convergedQueue &&
+        (this.progressDirty || force || wroteQueue || needInitialQueue)
+      ) {
         if (queueUpdatedAt > 0) {
           const rev = this.progressRevision;
           const progress = buildProgressPayload(
@@ -561,25 +723,99 @@ export class CloudSyncEngine {
             this.options.deviceId,
             Math.max(this.now(), queueUpdatedAt, this.lastProgressSentAt + 1),
           );
-          await this.options.client.put(PROGRESS_SLOT, encodePayload(progress));
-          this.lastProgressSentAt = this.now();
-          this.remoteProgress = progress;
+          const result = await this.putMerged(
+            PROGRESS_SLOT,
+            progress,
+            (remote) => mergeProgressPayload(progress, remote),
+          );
+          if (result.wrote) {
+            this.lastProgressSentAt = this.now();
+            this.remoteProgress = progress;
+            wroteProgress = true;
+          } else if (result.remote) {
+            this.remoteProgress = result.remote;
+            this.convergedProgress = result.remote;
+          }
           if (rev === this.progressRevision) this.progressDirty = false;
           this.persistDirty();
         }
       }
-      this.emit({
-        phase: "ready",
-        lastSyncedAt: this.now(),
-        error: "",
-        notice: "",
-      });
+      const convergedQueue = this.convergedQueue;
+      const convergedProgress = this.convergedProgress;
+      this.convergedQueue = null;
+      this.convergedProgress = null;
+      if (convergedQueue) {
+        this.remoteQueue = convergedQueue;
+        this.applyRemoteQueue(
+          convergedQueue,
+          this.progressForQueue(convergedQueue),
+        );
+      } else if (convergedProgress && this.remoteQueue) {
+        const matching = this.progressForQueue(this.remoteQueue);
+        if (matching) this.applyRemoteProgress(matching);
+      }
+      const syncedNow =
+        wroteQueue ||
+        wroteProgress ||
+        convergedQueue !== null ||
+        convergedProgress !== null;
+      if (syncedNow)
+        this.emit({
+          phase: "ready",
+          lastSyncedAt: this.now(),
+          error: "",
+          notice: "",
+        });
+      else this.emit({ phase: "ready", error: "", notice: "" });
     } catch (error) {
       const message = isRateLimitedOrQuota(error)
         ? errorText(error, "云端同步被限流或超出配额，稍后重试")
         : errorText(error, "同步写入失败");
       this.setError(message);
     }
+  }
+
+  /**
+   * Report a conditional write. Uses the SDK's optimistic read-modify-write when available so a
+   * concurrent writer's payload is merged instead of blindly overwritten; falls back to a plain
+   * put when the client has no `putConditional`.
+   */
+  private async putMerged<T extends QueuePayload | ProgressPayload>(
+    sid: string,
+    local: T,
+    decide: (remote: T | null) => { write: T } | { converge: T | null },
+  ): Promise<{ wrote: boolean; remote: T | null }> {
+    const client = this.options.client;
+    if (typeof client.putConditional !== "function") {
+      await client.put(sid, encodePayload(local));
+      return { wrote: true, remote: null };
+    }
+    let converged: T | null = null;
+    let wrote = false;
+    let decodedRemote: T | null = null;
+    await client.putConditional(sid, (old) => {
+      const bytes =
+        old instanceof Uint8Array
+          ? old
+          : old === null
+            ? null
+            : new TextEncoder().encode(old);
+      const remote =
+        sid === QUEUE_SLOT
+          ? (parseQueuePayload(bytes) as T | null)
+          : (parseProgressPayload(bytes) as T | null);
+      decodedRemote = remote;
+      const decision = decide(remote);
+      if ("write" in decision) {
+        wrote = true;
+        return encodePayload(decision.write);
+      }
+      // A later retry may decide to converge after an earlier attempt decided to write.
+      wrote = false;
+      converged = decision.converge;
+      throw new ConvergedError();
+    });
+    return { wrote, remote: wrote ? null : (converged ?? decodedRemote) };
   }
 
   /** Writes dirty queue/progress state. Returns a promise that settles after this attempt. */
@@ -639,6 +875,7 @@ export class CloudSyncEngine {
           phase: "ready",
           notice: "已从云端恢复（保持暂停）",
           error: "",
+          lastSyncedAt: this.now(),
         });
       } finally {
         this.applying = false;

@@ -16,11 +16,16 @@
 - **两个 slot**：`queue`（队列、当前下标、模式、随机/去重开关、倍速、历史）与 `progress`（当前曲 id、秒数、播放态、对应的 `queueUpdatedAt`）。
 - **不传歌词**：队列只存稳定 catalog 引用（`id/file/opus/title/startAt/duration/monthId/kind`）；各端按 `monthId` 从目录补齐歌词，当前曲缺歌词时懒加载。
 - **恢复保持暂停**：应用云端状态时不调用 `play()`，移动端不受自动播放限制；恢复后显示当前曲与进度，等待用户点播放。
-- **单写者**：只有正在播放或最近交互过的设备（默认 60 秒窗口内）写 `queue`/`progress`。只读设备收到远端状态后不会在 `pagehide`/`visibilitychange` 把旧快照写回。
-- **写频**：队列/设置变更去抖 500ms；播放/暂停/seek/切歌立即写 progress；播放中 30s 心跳；`visibilitychange` 隐藏与 `pagehide` 尝试 flush。`progress` 始终带当前 `queueUpdatedAt`，对不上的进度不会被应用。
+- **虚拟进度层**：进度以 `player.progress`（内存状态）为唯一真相，显示、快照与同步都读它；应用远端状态或本地恢复只改虚拟进度，不 `load()`、不 seek 媒体元素，因此被动端不会下载音频，也不会产生媒体事件回写云端。媒体只在用户播放/seek/切歌时落地，落地时再把虚拟进度应用到媒体。
+- **单写者**：只有正在播放或最近交互过的设备（默认 60 秒窗口内）写 `queue`/`progress`。只读设备收到远端状态后不会在 `pagehide`/`visibilitychange` 把旧快照写回；`timeupdate` 节流回调只有在设备本身就是写者时才刷新交互窗口。
+- **写频**：队列/设置变更去抖 500ms；播放/暂停/seek/切歌立即写 progress；播放中 15s 心跳；`visibilitychange` 隐藏与 `pagehide` 尝试 flush。`progress` 始终带当前 `queueUpdatedAt`，对不上的进度不会被应用。
+- **本地外推**：被动端收到远端 `playing: true` 的进度后，按本机时钟以 `playbackRate` 外推进度显示，不依赖心跳实时性；推算到曲目时长即停住，等远端下一次更新或切曲。本地开始播放/seek/切歌后外推取消。
 - **启动合并**：登录后读取云端两个 slot。云端有队列时，若本地有未上传的脏标记或本地快照 `updatedAt` 更新，则上传本地；否则采用云端队列与匹配的进度。云端为空时上传本地已有队列。本地快照的 `updatedAt` 随每次本地保存写入。
 - **实时跟随**：SDK 订阅两个 slot；本机空闲时应用远端更新（仍保持暂停），本机正在播放/交互时只提示「其他设备已更新」，不打断本地播放。
-- **冲突**：沿用 SlotSync 的 LWW；写入前不读版本号。队列与进度拆 slot，高频写入只落在 `progress`。
+- **冲突**：用 SDK 的条件写（`putConditional`，`If-Match`/`If-None-Match`）做乐观合并，412 时重读并重新决策，不能写时抛 `ConvergedError` 收敛到已写入的远端值并应用它。合并规则（`slotsync-model.ts` 的 `mergeQueuePayload`/`mergeProgressPayload`）：
+  - `queue`：`updatedAt` 大者胜（平手比 `writer`）；败方仍贡献 `played`（去重并集，上限 2000），`cur`/模式/开关只跟胜者，避免被动端改写播放位置。
+  - `progress`：远端对应更新的队列则收敛；本地队列更新则写；同队列版本时若当前曲不同则收敛；播放态优先于暂停态，其余比 `updatedAt`（相等收敛远端）。
+  - 队列与进度拆 slot，高频写入只落在 `progress`。
 - **退出同步**：只清本地 OAuth token/缓存，保留本地播放快照；重新登录后按上面的启动合并规则继续。
 
 ## 手动操作
@@ -33,5 +38,5 @@
 
 ## 依赖与测试
 
-- `slotsyncjs` 目前通过 `vendor/slotsyncjs` 本地打包引入（上游 `slot-sync/slotsync` 提交 `1bb4b15` 的 `sdk/slotsyncjs` 构建产物，npm 发布 PR #7 尚未合并）。发布后把根 `package.json` 改为 npm 包即可删除 vendor 目录。
-- `pnpm run test:slotsync`：payload 模型、远端优先恢复、单写者、进度匹配、心跳、失败保留待同步标记，以及播放器侧暂停恢复/引用往返/歌词补齐/触发钩子。
+- `@slot-sync/slotsyncjs` 通过 npm 引入（`0.1.0-alpha.0`）。
+- `pnpm run test:slotsync`：payload 模型、合并规则、条件写冲突收敛、远端优先恢复、单写者、进度匹配、心跳、失败保留待同步标记，以及播放器侧暂停恢复/引用往返/歌词补齐/触发钩子。

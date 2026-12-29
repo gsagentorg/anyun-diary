@@ -571,7 +571,7 @@ export function sourceFromEnv(env,{client,httpFetcher,timeoutMs=DEFAULT_TIMEOUT_
   if(env.SOURCE_AUDIO_BASE)return createHttpSource({base:env.SOURCE_AUDIO_BASE,fetcher:httpFetcher??fetch,timeoutMs});
   const storage=env.CATALOG_STORAGE??'local';
   if(storage==='local'){
-    const root=env.CATALOG_LOCAL_DIR||'.diary-data';
+    const root=env.CATALOG_LOCAL_DIR||'.publish-cache';
     return createLocalSource({root,store:configuredStore(env)});
   }
   if(storage!=='s3')throw Error('Source storage must be http (SOURCE_AUDIO_BASE), s3, or local');

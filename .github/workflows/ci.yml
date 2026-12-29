@@ -213,8 +213,8 @@ jobs:
       - name: Inspect image
         run: docker buildx imagetools inspect ${{ env.REGISTRY }}/${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
 
-  restart:
-    name: (deploy) restart MCSM instance
+  restart-main:
+    name: (deploy) restart MCSM instance (main)
     needs: merge
     if: github.repository == 'gsagentorg/anyun-diary' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -227,4 +227,20 @@ jobs:
           panel-url: ${{ secrets.MCSM_BCW2_TOP_BASE_URL }}
           daemon-id: ${{ secrets.ANYUN_DIARY_NODE_ID }}
           instance-id: ${{ secrets.ANYUN_DIARY_INSTANCE_ID }}
+          api-key: ${{ secrets.MCSM_BCW2_TOP_KEY }}
+
+  restart-tsxt:
+    name: (deploy) restart MCSM instance (tsxt)
+    needs: merge
+    if: github.repository == 'gsagentorg/anyun-diary' && github.event_name == 'push' && github.ref == 'refs/heads/tsxt'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-restart-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: gsmainagent/mcsm-restart-action@v1
+        with:
+          panel-url: ${{ secrets.MCSM_BCW2_TOP_BASE_URL }}
+          daemon-id: ${{ secrets.ANYUN_DIARY_TSXT_NODE_ID }}
+          instance-id: ${{ secrets.ANYUN_DIARY_TSXT_INSTANCE_ID }}
           api-key: ${{ secrets.MCSM_BCW2_TOP_KEY }}

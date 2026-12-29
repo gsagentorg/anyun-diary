@@ -1,7 +1,10 @@
-import type { PlaybackAudio as Audio, LyricLine } from './types';
+import type { PlaybackAudio as Audio, LyricLine } from "./types";
 
 /** 当前应显示的歌词行下标（最后一行 t <= pos），无歌词/未开始 → -1（二分） */
-export function lyricIndexAt(lyrics: LyricLine[] | null | undefined, pos: number): number {
+export function lyricIndexAt(
+  lyrics: LyricLine[] | null | undefined,
+  pos: number,
+): number {
   if (!lyrics || lyrics.length === 0) return -1;
   if (!Number.isFinite(pos)) return -1;
   if (pos < lyrics[0].t) return -1;
@@ -69,7 +72,11 @@ export function sameTimeGroupBounds(
   let start = idx;
   let last = idx;
   while (start > 0 && displayTime(lyrics[start - 1].t, limit) === t) start--;
-  while (last + 1 < lyrics.length && displayTime(lyrics[last + 1].t, limit) === t) last++;
+  while (
+    last + 1 < lyrics.length &&
+    displayTime(lyrics[last + 1].t, limit) === t
+  )
+    last++;
   return [start, last];
 }
 
@@ -80,11 +87,13 @@ function fnv1a(s: string): string {
     h ^= s.charCodeAt(i);
     h = Math.imul(h, 0x01000193) >>> 0;
   }
-  return h.toString(16).padStart(8, '0');
+  return h.toString(16).padStart(8, "0");
 }
 
 /** 歌词指纹：每行 text 去首尾空白、折叠行内空白、join('\n') 后 fnv1a */
 export function lyricsFingerprint(clip: Audio): string {
-  const lines = (clip.lyrics ?? []).map((l) => l.text.trim().replace(/\s+/g, ' '));
-  return fnv1a(lines.join('\n'));
+  const lines = (clip.lyrics ?? []).map((l) =>
+    l.text.trim().replace(/\s+/g, " "),
+  );
+  return fnv1a(lines.join("\n"));
 }

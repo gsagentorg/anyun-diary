@@ -1,4 +1,8 @@
-import { sleepGain, type SleepCustomParameters, type SleepMode } from './sleep-curves';
+import {
+  sleepGain,
+  type SleepCustomParameters,
+  type SleepMode,
+} from "./sleep-curves";
 
 /** One graph per media element. Never disconnect a routed source or close its context:
  * doing so would silence the normal player as well. No new graph for each track. */
@@ -7,24 +11,27 @@ export class SleepAudio {
   private gain?: GainNode;
   private source?: MediaElementAudioSourceNode;
   private baseVolume: number | null = null;
-  private route: 'web-audio' | 'volume' | 'none' = 'none';
+  private route: "web-audio" | "volume" | "none" = "none";
   private revision = 0;
   constructor(private audio: HTMLAudioElement) {}
 
   async prepare(): Promise<string | null> {
     const revision = ++this.revision;
-    const host = globalThis as typeof globalThis & { webkitAudioContext?: typeof AudioContext };
+    const host = globalThis as typeof globalThis & {
+      webkitAudioContext?: typeof AudioContext;
+    };
     const Context = host.AudioContext ?? host.webkitAudioContext;
     // MediaElementAudioSource silently outputs zeros for non-CORS cross-origin
     // media (including same-origin URLs redirecting to private object storage).
     // Routing is irreversible: only opt in when the element was loaded in CORS mode.
-    if (Context && this.audio.crossOrigin === 'anonymous') {
+    if (Context && this.audio.crossOrigin === "anonymous") {
       try {
         this.context ??= new Context();
         // Invoked synchronously from the sleep button's user gesture.
-        if (this.context.state !== 'running') await this.context.resume();
+        if (this.context.state !== "running") await this.context.resume();
         if (revision !== this.revision) return null;
-        if (this.context.state !== 'running') throw new Error('audio context not running');
+        if (this.context.state !== "running")
+          throw new Error("audio context not running");
         if (!this.source) {
           const gain = this.context.createGain();
           gain.connect(this.context.destination);
@@ -32,11 +39,12 @@ export class SleepAudio {
           this.source.connect(gain);
           this.gain = gain;
         }
-        this.route = 'web-audio';
+        this.route = "web-audio";
         return null;
       } catch {
         // Once a source is routed, a suspended context cannot be bypassed by volume.
-        if (this.source) return '音频引擎未能恢复，请点播放重试；后台渐弱仍受系统限制。';
+        if (this.source)
+          return "音频引擎未能恢复，请点播放重试；后台渐弱仍受系统限制。";
       }
     }
     if (revision !== this.revision) return null;
@@ -49,28 +57,44 @@ export class SleepAudio {
       this.audio.volume = base;
       if (writable) {
         this.baseVolume ??= base;
-        this.route = 'volume';
-        return '当前使用兼容渐弱；锁屏或后台时可能延迟，到时停止也受浏览器限制。';
+        this.route = "volume";
+        return "当前使用兼容渐弱；锁屏或后台时可能延迟，到时停止也受浏览器限制。";
       }
-    } catch { /* Unsupported setter; keep ordinary playback unchanged. */ }
-    this.route = 'none';
-    return '当前浏览器不支持网页音量渐弱，将仅在到时停止。';
+    } catch {
+      /* Unsupported setter; keep ordinary playback unchanged. */
+    }
+    this.route = "none";
+    return "当前浏览器不支持网页音量渐弱，将仅在到时停止。";
   }
 
-  schedule(mode: SleepMode, started: number, until: number, now: number, custom?: SleepCustomParameters) {
-    if (!this.gain || !this.context || this.route !== 'web-audio') return;
+  schedule(
+    mode: SleepMode,
+    started: number,
+    until: number,
+    now: number,
+    custom?: SleepCustomParameters,
+  ) {
+    if (!this.gain || !this.context || this.route !== "web-audio") return;
     const remaining = (until - now) / 1000;
     const param = this.gain.gain;
     param.cancelScheduledValues(this.context.currentTime);
-    if (remaining <= 0) { param.setValueAtTime(0, this.context.currentTime); return; }
+    if (remaining <= 0) {
+      param.setValueAtTime(0, this.context.currentTime);
+      return;
+    }
     const values = Float32Array.from({ length: 301 }, (_, i) =>
-      sleepGain(mode, (now + (until - now) * i / 300 - started) / (until - started), custom));
+      sleepGain(
+        mode,
+        (now + ((until - now) * i) / 300 - started) / (until - started),
+        custom,
+      ),
+    );
     // AudioParam automation, not a foreground-only JS animation loop.
     param.setValueCurveAtTime(values, this.context.currentTime, remaining);
   }
 
   tick(mode: SleepMode, progress: number, custom?: SleepCustomParameters) {
-    if (this.route === 'volume' && this.baseVolume != null) {
+    if (this.route === "volume" && this.baseVolume != null) {
       this.audio.volume = this.baseVolume * sleepGain(mode, progress, custom);
     }
   }
@@ -93,8 +117,12 @@ export class SleepAudio {
 
   /** Called from a user play action/foreground recovery after OS suspension. */
   async resume() {
-    if (this.context && this.context.state !== 'running') {
-      try { await this.context.resume(); } catch { /* UI retains platform caveat. */ }
+    if (this.context && this.context.state !== "running") {
+      try {
+        await this.context.resume();
+      } catch {
+        /* UI retains platform caveat. */
+      }
     }
   }
 }

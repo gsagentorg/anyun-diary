@@ -1,85 +1,119 @@
-import type { Audio, Track } from './types';
+import type { Audio, Track } from "./types";
 
-export function tracksInRange(audios: Audio[], lo?: number, hi?: number): Track[] {
- return audios.filter(a => (lo == null || a.startAt >= lo) && (hi == null || a.startAt < hi))
- .sort((a,b) => a.startAt - b.startAt || a.id.localeCompare(b.id))
- .map((audio,i) => ({ queueEntryId: 'range-' + Date.now() + '-' + i + '-' + Math.random(), audio }));
+export function tracksInRange(
+  audios: Audio[],
+  lo?: number,
+  hi?: number,
+): Track[] {
+  return audios
+    .filter(
+      (a) => (lo == null || a.startAt >= lo) && (hi == null || a.startAt < hi),
+    )
+    .sort((a, b) => a.startAt - b.startAt || a.id.localeCompare(b.id))
+    .map((audio, i) => ({
+      queueEntryId: "range-" + Date.now() + "-" + i + "-" + Math.random(),
+      audio,
+    }));
 }
 
 /** yyyy-mm-dd（Asia/Shanghai 当日 0 点）的 epoch 秒 */
 export function dayStartOf(dateStr: string): number | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
   const t = Date.parse(`${dateStr}T00:00:00+08:00`) / 1000;
-  return Number.isFinite(t) && new Date((t+28800)*1000).toISOString().slice(0,10) === dateStr ? t : null;
+  return Number.isFinite(t) &&
+    new Date((t + 28800) * 1000).toISOString().slice(0, 10) === dateStr
+    ? t
+    : null;
 }
 
 /** 「from/to 都是合法 yyyy-mm-dd 且 from<=to」 */
 export function validRange(from: string, to: string): boolean {
-  const a = dayStartOf(from), b = dayStartOf(to);
+  const a = dayStartOf(from),
+    b = dayStartOf(to);
   return a != null && b != null && a <= b;
 }
 
 /** XML 转义 */
 const esc = (s: string) =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 
 /** 绝对音频 URL */
 export const trackUrl = (t: Track, base: string) =>
-  /^https?:\/\//.test(t.audio.opus) ? t.audio.opus : base.replace(/\/$/,'') + '/api/' + t.audio.opus.split('/').map(encodeURIComponent).join('/');
+  /^https?:\/\//.test(t.audio.opus)
+    ? t.audio.opus
+    : base.replace(/\/$/, "") +
+      "/api/" +
+      t.audio.opus.split("/").map(encodeURIComponent).join("/");
 
 /**
  * XSPF（.xspf）：显式逐曲列表，带 title/duration。
  * 语义无歧义——播放器会当作「曲目列表」，不会误会成 HLS 分片。
  */
-export function buildXspf(tracks: Track[], base: string, plName: string): string {
+export function buildXspf(
+  tracks: Track[],
+  base: string,
+  plName: string,
+): string {
   const items = tracks
     .map((t) => {
-      const ms = Math.max(0, Math.round(((t.audio.duration ?? 0)) * 1000));
+      const ms = Math.max(0, Math.round((t.audio.duration ?? 0) * 1000));
       return [
-        '    <track>',
+        "    <track>",
         `      <location>${esc(trackUrl(t, base))}</location>`,
-        `      <title>${esc(t.audio.title || '（未识别）')}</title>`,
+        `      <title>${esc(t.audio.title || "（未识别）")}</title>`,
         `      <duration>${ms}</duration>`,
-        '    </track>',
-      ].join('\n');
+        "    </track>",
+      ].join("\n");
     })
-    .join('\n');
+    .join("\n");
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<playlist version="1" xmlns="http://xspf.org/ns/0/">',
     `  <title>${esc(plName)}</title>`,
-    '  <trackList>',
+    "  <trackList>",
     items,
-    '  </trackList>',
-    '</playlist>',
-    '',
-  ].join('\n');
+    "  </trackList>",
+    "</playlist>",
+    "",
+  ].join("\n");
 }
 
 /** PLS（.pls）：INI 式逐曲列表，兼容性最广的老牌格式 */
-export function buildPls(tracks: Track[], base: string, plName: string): string {
-  const lines = ['[playlist]'];
+export function buildPls(
+  tracks: Track[],
+  base: string,
+  plName: string,
+): string {
+  const lines = ["[playlist]"];
   tracks.forEach((t, i) => {
     const n = i + 1;
     lines.push(`File${n}=${trackUrl(t, base)}`);
-    lines.push(`Title${n}=${t.audio.title || '（未识别）'}`);
-    lines.push(`Length${n}=${Math.max(0, Math.round((t.audio.duration ?? 0)))}`);
+    lines.push(`Title${n}=${t.audio.title || "（未识别）"}`);
+    lines.push(`Length${n}=${Math.max(0, Math.round(t.audio.duration ?? 0))}`);
   });
-  lines.push(`NumberOfEntries=${tracks.length}`, 'Version=2');
-  return lines.join('\n') + '\n';
+  lines.push(`NumberOfEntries=${tracks.length}`, "Version=2");
+  return lines.join("\n") + "\n";
 }
 
 /** 生成 m3u 文本：绝对 URL 指向 opus 文件（外部播放器用）。
  * base 传站点 origin（如 <your-site-origin>）。
  */
-export function buildM3u(tracks: Track[], base: string, plName: string): string {
-  const lines = ['#EXTM3U', '#PLAYLIST:' + plName];
+export function buildM3u(
+  tracks: Track[],
+  base: string,
+  plName: string,
+): string {
+  const lines = ["#EXTM3U", "#PLAYLIST:" + plName];
   for (const t of tracks) {
-    const dur = Math.max(0, Math.round((t.audio.duration ?? 0)));
-    lines.push(`#EXTINF:${dur},${t.audio.title || '（未识别）'}`);
-    lines.push(trackUrl(t,base));
+    const dur = Math.max(0, Math.round(t.audio.duration ?? 0));
+    lines.push(`#EXTINF:${dur},${t.audio.title || "（未识别）"}`);
+    lines.push(trackUrl(t, base));
   }
-  return lines.join('\n') + '\n';
+  return lines.join("\n") + "\n";
 }
 
 /** 曲目标识：同名歌曲（含不同场次）视为同一首；无标题的用切片文件名兜底 */
@@ -119,7 +153,8 @@ export function pickShuffleIndex(
   let reset = false;
 
   for (let i = 0; i < n; i++) {
-    if (i !== currentPos && !played.has(keys[i]) && !avoidIdx?.has(i)) candidates.push(i);
+    if (i !== currentPos && !played.has(keys[i]) && !avoidIdx?.has(i))
+      candidates.push(i);
   }
   if (candidates.length === 0) {
     reset = true;
@@ -128,7 +163,10 @@ export function pickShuffleIndex(
     }
   }
   if (candidates.length === 0) return null;
-  return { index: candidates[Math.floor(Math.random() * candidates.length)], reset };
+  return {
+    index: candidates[Math.floor(Math.random() * candidates.length)],
+    reset,
+  };
 }
 
 /**
@@ -165,6 +203,7 @@ export function peekShuffleNext(
   const n = keys.length;
   if (n === 0) return null;
   const top = redo.length ? redo[redo.length - 1] : null;
-  if (top != null && top >= 0 && top < n && top !== currentPos) return { index: top, reset: false };
+  if (top != null && top >= 0 && top < n && top !== currentPos)
+    return { index: top, reset: false };
   return pickShuffleIndex(keys, playedKeys, currentPos, avoidIdx);
 }

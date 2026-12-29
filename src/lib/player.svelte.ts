@@ -1,29 +1,55 @@
-import {assertQueueBudget} from './queue-budget.js';
-import {attachAudioRenewal} from './audio-renewal';
-import type { Audio as DiaryAudio, PlaybackAudio, Track } from './types';
-import { audioUrl, dateCard } from './types';
-import { brandName } from './brand-name';
+import { assertQueueBudget } from "./queue-budget.js";
+import { attachAudioRenewal } from "./audio-renewal";
+import type { Audio as DiaryAudio, PlaybackAudio, Track } from "./types";
+import { audioUrl, dateCard } from "./types";
+import { brandName } from "./brand-name";
 export function setPlayerCatalog(audios: DiaryAudio[]) {
   // Loaded months do not define queue membership.
   // Retain only references required by a pending v1 queue, never the visited catalog.
   let refs: unknown[] = [];
-  try { if (typeof window !== 'undefined' && !window.localStorage.getItem(SESSION_KEY)) refs = JSON.parse(window.localStorage.getItem(LEGACY_SESSION_KEY) ?? '{}').queue ?? []; } catch {}
-  const required = (a: DiaryAudio) => Array.isArray(refs) && refs.some((r: any) => typeof r === 'string' ? r === a.file || r === a.opus : r && (r.file === a.file || r.opus === a.opus || (r.recFile && a.file === r.recFile + '/' + r.clipFile)));
-  for (const [id,a] of knownSessionAudios) if (!required(a)) knownSessionAudios.delete(id);
-  for (const audio of audios) if (required(audio)) knownSessionAudios.set(audio.id, audio);
+  try {
+    if (
+      typeof window !== "undefined" &&
+      !window.localStorage.getItem(SESSION_KEY)
+    )
+      refs =
+        JSON.parse(window.localStorage.getItem(LEGACY_SESSION_KEY) ?? "{}")
+          .queue ?? [];
+  } catch {}
+  const required = (a: DiaryAudio) =>
+    Array.isArray(refs) &&
+    refs.some((r: any) =>
+      typeof r === "string"
+        ? r === a.file || r === a.opus
+        : r &&
+          (r.file === a.file ||
+            r.opus === a.opus ||
+            (r.recFile && a.file === r.recFile + "/" + r.clipFile)),
+    );
+  for (const [id, a] of knownSessionAudios)
+    if (!required(a)) knownSessionAudios.delete(id);
+  for (const audio of audios)
+    if (required(audio)) knownSessionAudios.set(audio.id, audio);
   if (nativeAudio) void nativeAudio.refresh().catch(() => {});
   hydratePlaylistLyrics(audios);
-  if (typeof window !== 'undefined') initSession();
+  if (typeof window !== "undefined") initSession();
 }
 
-export type SessionSyncEventKind = 'queue' | 'progress' | 'progress-now' | 'flush';
+export type SessionSyncEventKind =
+  "queue" | "progress" | "progress-now" | "flush";
 let sessionSyncHook: ((kind: SessionSyncEventKind) => void) | null = null;
 /** Cloud sync wires itself here; player never imports the sync module. */
-export function setSessionSyncHook(hook: ((kind: SessionSyncEventKind) => void) | null) {
+export function setSessionSyncHook(
+  hook: ((kind: SessionSyncEventKind) => void) | null,
+) {
   sessionSyncHook = hook;
 }
 function notifySessionSync(kind: SessionSyncEventKind) {
-  try { sessionSyncHook?.(kind); } catch { /* sync is best-effort */ }
+  try {
+    sessionSyncHook?.(kind);
+  } catch {
+    /* sync is best-effort */
+  }
 }
 
 /** Fill lyrics for queue entries that were restored from stable cross-device refs. */
@@ -32,12 +58,13 @@ function hydratePlaylistLyrics(audios: DiaryAudio[]) {
   let changed = false;
   for (const track of player.playlist) {
     if (track.audio.lyrics && track.audio.lyrics.length > 0) continue;
-    const full = audios.find(audio => audio.id === track.audio.id);
+    const full = audios.find((audio) => audio.id === track.audio.id);
     if (!full || !full.lyrics || full.lyrics.length === 0) continue;
     track.audio = { ...track.audio, ...JSON.parse(JSON.stringify(full)) };
     changed = true;
   }
-  if (changed && player.pos >= 0) player.track = player.playlist[player.pos] ?? null;
+  if (changed && player.pos >= 0)
+    player.track = player.playlist[player.pos] ?? null;
 }
 
 /** Hydrate one track on demand (e.g. current old-month track after remote restore). */
@@ -50,32 +77,76 @@ export function hydrateTrackAudio(id: string, full: DiaryAudio): boolean {
     track.audio = { ...track.audio, ...JSON.parse(JSON.stringify(full)) };
     changed = true;
   }
-  if (changed && player.pos >= 0) player.track = player.playlist[player.pos] ?? null;
+  if (changed && player.pos >= 0)
+    player.track = player.playlist[player.pos] ?? null;
   return changed;
 }
-import { trackKeyOf, pickShuffleIndex, shuffleAvoidIdx, peekShuffleNext } from './playlist-core';
-import { hasLyrics, lyricsFingerprint, lyricDisplayIndexAt, sameTimeGroupBounds } from './lyrics';
-import { SleepAudio } from './sleep-audio';
-import { DEFAULT_SLEEP_CUSTOM, SLEEP_CUSTOM_VERSION, parseSleepCustom, sleepCustomSnapshot, validateSleepCustom, type SleepCustomParameters, isSleepMode, MIN_SLEEP_SECONDS, sleepSeekLimit, type SleepMode } from './sleep-curves';
-import { nextPlayMode, isPlayMode, type PlayMode } from './play-mode';
+import {
+  trackKeyOf,
+  pickShuffleIndex,
+  shuffleAvoidIdx,
+  peekShuffleNext,
+} from "./playlist-core";
+import {
+  hasLyrics,
+  lyricsFingerprint,
+  lyricDisplayIndexAt,
+  sameTimeGroupBounds,
+} from "./lyrics";
+import { SleepAudio } from "./sleep-audio";
+import {
+  DEFAULT_SLEEP_CUSTOM,
+  SLEEP_CUSTOM_VERSION,
+  parseSleepCustom,
+  sleepCustomSnapshot,
+  validateSleepCustom,
+  type SleepCustomParameters,
+  isSleepMode,
+  MIN_SLEEP_SECONDS,
+  sleepSeekLimit,
+  type SleepMode,
+} from "./sleep-curves";
+import { nextPlayMode, isPlayMode, type PlayMode } from "./play-mode";
 
 export type { Track };
 
-
-import { NativeAudio, usesNativeAudio, type NativeState } from './native-audio';
+import { NativeAudio, usesNativeAudio, type NativeState } from "./native-audio";
 let nativeAudio: NativeAudio | undefined;
 let nativeBootstrapDone = false;
 let nativeBootstrapPending = false;
 let applyingNativeState = false;
 let nativeQueueMapped = false;
-let nativeSleepRevision = '';
+let nativeSleepRevision = "";
 function nativeConfig() {
   return {
-    queue: player.playlist.map(t => ({ id: t.nativeQueueId ?? t.queueEntryId, audio: JSON.parse(JSON.stringify(t.audio)), url: audioUrl(t.audio.opus), title: t.audio.title || '（未识别）', key: trackKey(t), lyrics: t.audio.lyrics ?? [], clipDuration: (t.audio.duration ?? 0), album: typeof t.audio.startAt === 'number' && Number.isFinite(t.audio.startAt) ? `${brandName()} · ${dateCard(t.audio.startAt).md}` : brandName() })),
-    pos: player.track ? player.pos : -1, shuffle: player.mode === 'random', skipSame: player.shuffleSkipSameTitle,
-    repeatOne: player.mode === 'repeat-one',
-    history: [...player.history], redo: [...player.shuffleRedo], played: [...player.playedTitles], rate: player.playbackRate,
-    sleepRevision: nativeSleepRevision, sleepUntil: sleep.until, sleepStarted: sleep.started, sleepMode: sleep.mode, sleepCustom: { ...sleep.activeCustom }, sleepCustomVersion: SLEEP_CUSTOM_VERSION, afterTrack: sleep.afterTrack,
+    queue: player.playlist.map((t) => ({
+      id: t.nativeQueueId ?? t.queueEntryId,
+      audio: JSON.parse(JSON.stringify(t.audio)),
+      url: audioUrl(t.audio.opus),
+      title: t.audio.title || "（未识别）",
+      key: trackKey(t),
+      lyrics: t.audio.lyrics ?? [],
+      clipDuration: t.audio.duration ?? 0,
+      album:
+        typeof t.audio.startAt === "number" && Number.isFinite(t.audio.startAt)
+          ? `${brandName()} · ${dateCard(t.audio.startAt).md}`
+          : brandName(),
+    })),
+    pos: player.track ? player.pos : -1,
+    shuffle: player.mode === "random",
+    skipSame: player.shuffleSkipSameTitle,
+    repeatOne: player.mode === "repeat-one",
+    history: [...player.history],
+    redo: [...player.shuffleRedo],
+    played: [...player.playedTitles],
+    rate: player.playbackRate,
+    sleepRevision: nativeSleepRevision,
+    sleepUntil: sleep.until,
+    sleepStarted: sleep.started,
+    sleepMode: sleep.mode,
+    sleepCustom: { ...sleep.activeCustom },
+    sleepCustomVersion: SLEEP_CUSTOM_VERSION,
+    afterTrack: sleep.afterTrack,
   };
 }
 function applyNativeState(state: NativeState) {
@@ -83,55 +154,105 @@ function applyNativeState(state: NativeState) {
   if (!state.queue.length && player.playlist.length) return;
   applyingNativeState = true;
   try {
-    const existing = new Map(player.playlist.map(t => [t.queueEntryId, t]));
+    const existing = new Map(player.playlist.map((t) => [t.queueEntryId, t]));
     const counts = new Map<string, number>();
-    for (const item of state.queue) counts.set(item.id, (counts.get(item.id) ?? 0) + 1);
-    const used = new Set(state.queue.map(t => t.id));
+    for (const item of state.queue)
+      counts.set(item.id, (counts.get(item.id) ?? 0) + 1);
+    const used = new Set(state.queue.map((t) => t.id));
     const tracks = state.queue.map((t, index): Track | undefined => {
       let queueEntryId = t.id;
       if (counts.get(t.id)! > 1) {
-        queueEntryId = 'legacy-native:' + JSON.stringify([t.id, index]);
-        while (used.has(queueEntryId)) queueEntryId += ':';
+        queueEntryId = "legacy-native:" + JSON.stringify([t.id, index]);
+        while (used.has(queueEntryId)) queueEntryId += ":";
       }
       used.add(queueEntryId);
       const prior = existing.get(queueEntryId);
-      const audio: PlaybackAudio | undefined = t.audio ?? prior?.audio ??
-        (typeof t.url === 'string' && t.url.startsWith('https://') && typeof t.title === 'string'
-          ? { id: t.id, file: t.url, opus: t.url, title: t.title,
-              duration: Number.isFinite(t.clipDuration) ? t.clipDuration! : null,
-              lyrics: t.lyrics ?? [], legacyNative: true } : undefined);
+      const audio: PlaybackAudio | undefined =
+        t.audio ??
+        prior?.audio ??
+        (typeof t.url === "string" &&
+        t.url.startsWith("https://") &&
+        typeof t.title === "string"
+          ? {
+              id: t.id,
+              file: t.url,
+              opus: t.url,
+              title: t.title,
+              duration: Number.isFinite(t.clipDuration)
+                ? t.clipDuration!
+                : null,
+              lyrics: t.lyrics ?? [],
+              legacyNative: true,
+            }
+          : undefined);
       return audio ? { queueEntryId, nativeQueueId: t.id, audio } : undefined;
     });
-    nativeQueueMapped = tracks.every(t => !!t);
+    nativeQueueMapped = tracks.every((t) => !!t);
     if (tracks.every((t): t is Track => !!t)) {
-      player.playlist = tracks; player.pos = state.pos; player.track = tracks[state.pos] ?? null;
+      player.playlist = tracks;
+      player.pos = state.pos;
+      player.track = tracks[state.pos] ?? null;
     }
-    player.history = state.history; player.shuffleRedo = state.redo; player.playedTitles = state.played;
-    player.shuffle = state.shuffle; player.shuffleSkipSameTitle = state.skipSame;
+    player.history = state.history;
+    player.shuffleRedo = state.redo;
+    player.playedTitles = state.played;
+    player.shuffle = state.shuffle;
+    player.shuffleSkipSameTitle = state.skipSame;
     // Native owns its persisted mode; older bridges without repeatOne keep the prior non-random mode.
-    if (state.shuffle) player.mode = 'random';
-    else if (typeof state.repeatOne === 'boolean') player.mode = state.repeatOne ? 'repeat-one' : 'sequential';
-    else if (player.mode === 'random') player.mode = 'sequential';
-    player.playbackRate = state.rate; player.playing = state.playing; player.loading = state.loading;
+    if (state.shuffle) player.mode = "random";
+    else if (typeof state.repeatOne === "boolean")
+      player.mode = state.repeatOne ? "repeat-one" : "sequential";
+    else if (player.mode === "random") player.mode = "sequential";
+    player.playbackRate = state.rate;
+    player.playing = state.playing;
+    player.loading = state.loading;
     player.error = state.error;
-    nativeSleepRevision = state.sleepRevision ?? '';
-    sleep.until = state.sleepUntil; sleep.started = state.sleepStarted; sleep.afterTrack = state.afterTrack;
+    nativeSleepRevision = state.sleepRevision ?? "";
+    sleep.until = state.sleepUntil;
+    sleep.started = state.sleepStarted;
+    sleep.afterTrack = state.afterTrack;
     if (isSleepMode(state.sleepMode)) sleep.mode = state.sleepMode;
-    sleep.activeCustom = state.sleepCustomVersion === SLEEP_CUSTOM_VERSION ? sleepCustomSnapshot(state.sleepCustom) : { ...DEFAULT_SLEEP_CUSTOM };
+    sleep.activeCustom =
+      state.sleepCustomVersion === SLEEP_CUSTOM_VERSION
+        ? sleepCustomSnapshot(state.sleepCustom)
+        : { ...DEFAULT_SLEEP_CUSTOM };
     sleep.fired = state.sleepFired;
     if (sleep.until != null && sleep.started != null) {
       sleep.plannedSeconds ||= Math.ceil((sleep.until - sleep.started) / 1000);
-      sleep.remaining = Math.max(0, Math.ceil((sleep.until - Date.now()) / 1000));
-      sleep.progress = Math.max(0, Math.min(1, (Date.now() - sleep.started) / (sleep.until - sleep.started)));
-    } else { sleep.remaining = 0; sleep.plannedSeconds = 0; clearSleepTimer(); }
-  } finally { applyingNativeState = false; }
+      sleep.remaining = Math.max(
+        0,
+        Math.ceil((sleep.until - Date.now()) / 1000),
+      );
+      sleep.progress = Math.max(
+        0,
+        Math.min(
+          1,
+          (Date.now() - sleep.started) / (sleep.until - sleep.started),
+        ),
+      );
+    } else {
+      sleep.remaining = 0;
+      sleep.plannedSeconds = 0;
+      clearSleepTimer();
+    }
+  } finally {
+    applyingNativeState = false;
+  }
 }
 function syncNativeSleep() {
   nativeSleepRevision = `${Date.now()}-${Math.random()}`;
   syncNative();
 }
 function syncNative() {
-  if (usesNativeAudio() && nativeAudio && nativeBootstrapDone && nativeQueueMapped && !nativeBootstrapPending && !applyingNativeState) void nativeAudio.sync().catch(() => {});
+  if (
+    usesNativeAudio() &&
+    nativeAudio &&
+    nativeBootstrapDone &&
+    nativeQueueMapped &&
+    !nativeBootstrapPending &&
+    !applyingNativeState
+  )
+    void nativeAudio.sync().catch(() => {});
 }
 
 /** 全局单例：当前播放项 + 加载态 + 当前播放列表 */
@@ -155,14 +276,14 @@ export const player = $state<{
   sessionRestored: boolean; // 本次加载是否从本地快照恢复了播放队列
   lyricsOpen: boolean; // 歌词面板开关
 }>({
-  error: '',
+  error: "",
   track: null,
   loading: false,
   playing: false,
   playlist: [],
   pos: -1,
   shuffle: false,
-  mode: 'sequential',
+  mode: "sequential",
   history: [],
   playedTitles: [],
   queueOpen: false,
@@ -175,7 +296,7 @@ export const player = $state<{
   lyricsOpen: false,
 });
 
-const RATE_KEY = 'anyun-rate';
+const RATE_KEY = "anyun-rate";
 const RATE_MIN = 0.01;
 const RATE_MAX = 8;
 
@@ -188,7 +309,7 @@ function clampRate(r: number): number {
 export function setRate(r: number) {
   const v = clampRate(r);
   player.playbackRate = v;
-  if (typeof window !== 'undefined') {
+  if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(RATE_KEY, String(v));
     } catch {
@@ -200,7 +321,7 @@ export function setRate(r: number) {
 
 /** 从 localStorage 恢复倍速（非法值回退 1）；仅浏览器环境调用 */
 export function initRate() {
-  if (typeof window === 'undefined') return;
+  if (typeof window === "undefined") return;
   try {
     const raw = window.localStorage.getItem(RATE_KEY);
     if (raw != null) player.playbackRate = clampRate(Number(raw));
@@ -209,18 +330,20 @@ export function initRate() {
   }
 }
 
-const DEDUP_KEY = 'anyun-dedup';
+const DEDUP_KEY = "anyun-dedup";
 
 /** 从 localStorage 恢复「同名不同词算重复」开关（缺省/非法值一律 true）；仅浏览器环境调用 */
 export function initDedup() {
-  if (typeof window === 'undefined') return;
+  if (typeof window === "undefined") return;
   try {
     const raw = window.localStorage.getItem(DEDUP_KEY);
-    if (raw === '0' || raw === 'false') player.dedupByName = false;
-    else if (raw === '1' || raw === 'true') player.dedupByName = true;
+    if (raw === "0" || raw === "false") player.dedupByName = false;
+    else if (raw === "1" || raw === "true") player.dedupByName = true;
     const rawSkip = window.localStorage.getItem(SKIP_SAME_KEY);
-    if (rawSkip === '0' || rawSkip === 'false') player.shuffleSkipSameTitle = false;
-    else if (rawSkip === '1' || rawSkip === 'true') player.shuffleSkipSameTitle = true;
+    if (rawSkip === "0" || rawSkip === "false")
+      player.shuffleSkipSameTitle = false;
+    else if (rawSkip === "1" || rawSkip === "true")
+      player.shuffleSkipSameTitle = true;
   } catch {
     /* 忽略读取失败 */
   }
@@ -229,9 +352,9 @@ export function initDedup() {
 /** 切换「同名不同词算重复」：写 state + localStorage('anyun-dedup')；键基变了 → 清随机历史 */
 export function setDedupByName(v: boolean) {
   player.dedupByName = v;
-  if (typeof window !== 'undefined') {
+  if (typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(DEDUP_KEY, v ? '1' : '0');
+      window.localStorage.setItem(DEDUP_KEY, v ? "1" : "0");
     } catch {
       /* 忽略存储失败 */
     }
@@ -242,14 +365,14 @@ export function setDedupByName(v: boolean) {
   scheduleSessionSave();
 }
 
-const SKIP_SAME_KEY = 'anyun-shuffle-skip-same';
+const SKIP_SAME_KEY = "anyun-shuffle-skip-same";
 
 /** 切换「随机避开同名」：写 state + localStorage；不影响「同名不同词算重复」的身份判定 */
 export function setShuffleSkipSameTitle(v: boolean) {
   player.shuffleSkipSameTitle = v;
-  if (typeof window !== 'undefined') {
+  if (typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(SKIP_SAME_KEY, v ? '1' : '0');
+      window.localStorage.setItem(SKIP_SAME_KEY, v ? "1" : "0");
     } catch {
       /* 忽略存储失败 */
     }
@@ -257,16 +380,16 @@ export function setShuffleSkipSameTitle(v: boolean) {
   scheduleSessionSave();
 }
 
-const MODE_KEY = 'anyun-play-mode';
+const MODE_KEY = "anyun-play-mode";
 
 /** 从 localStorage 恢复播放模式（缺省/非法值 → 顺序播放）；仅浏览器环境调用 */
 export function initMode() {
-  if (typeof window === 'undefined') return;
+  if (typeof window === "undefined") return;
   try {
     const raw = window.localStorage.getItem(MODE_KEY);
     if (isPlayMode(raw)) {
       player.mode = raw;
-      player.shuffle = raw === 'random';
+      player.shuffle = raw === "random";
     }
   } catch {
     /* 忽略读取失败 */
@@ -277,11 +400,11 @@ export function initMode() {
 export function setPlayMode(mode: PlayMode) {
   if (!isPlayMode(mode) || player.mode === mode) return;
   player.mode = mode;
-  player.shuffle = mode === 'random';
+  player.shuffle = mode === "random";
   player.history = [];
   player.shuffleRedo = [];
   player.playedTitles = player.track ? [trackKey(player.track)] : [];
-  if (typeof window !== 'undefined') {
+  if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(MODE_KEY, mode);
     } catch {
@@ -301,7 +424,9 @@ export function cyclePlayMode(): PlayMode {
 /** 曲目标识：同名歌曲（含不同场次）视为同一首；无标题的用切片文件名兜底 */
 function trackKey(t: Track): string {
   if (player.dedupByName) return trackKeyOf(t.audio);
-  return hasLyrics(t.audio) ? `L:${t.audio.title}#${lyricsFingerprint(t.audio)}` : trackKeyOf(t.audio);
+  return hasLyrics(t.audio)
+    ? `L:${t.audio.title}#${lyricsFingerprint(t.audio)}`
+    : trackKeyOf(t.audio);
 }
 
 /** 音频单例挂 globalThis：HMR 重载本模块也不会产生第二实例（防叠播） */
@@ -325,15 +450,22 @@ export type PlayerMedia = HTMLAudioElement | HTMLVideoElement;
 
 /** 当前轨是否为视频。 */
 export function isVideoTrack(t: Track | null | undefined): boolean {
-  return !!t && t.audio.kind === 'video';
+  return !!t && t.audio.kind === "video";
 }
 
 /** 视频画面组件挂载时注册 <video>；播放器随后把当前视频轨切到这个元素上。 */
 export function registerVideoElement(el: HTMLVideoElement): void {
   gAudio.__anyunVideo = el;
-  el.preload = 'metadata';
+  el.preload = "metadata";
   el.playsInline = true;
-  attachAudioRenewal(el, () => player.track?.queueEntryId ?? '', message => { player.error = message; player.loading = false; });
+  attachAudioRenewal(
+    el,
+    () => player.track?.queueEntryId ?? "",
+    (message) => {
+      player.error = message;
+      player.loading = false;
+    },
+  );
   bindMediaEvents(el);
   player.mediaEpoch += 1;
   if (isVideoTrack(player.track)) rebindMediaElement();
@@ -351,7 +483,10 @@ function rebindMediaElement(): void {
   const target = currentMedia();
   if (gAudio.__anyunBound === target) return;
   const previous = gAudio.__anyunBound;
-  const position = previous && Number.isFinite(previous.currentTime) ? previous.currentTime : 0;
+  const position =
+    previous && Number.isFinite(previous.currentTime)
+      ? previous.currentTime
+      : 0;
   const wasPlaying = previous ? !previous.paused : player.playing;
   const rate = player.playbackRate;
   gAudio.__anyunBound = target;
@@ -361,21 +496,31 @@ function rebindMediaElement(): void {
     } catch {
       /* 忽略 */
     }
-    previous.removeAttribute?.('src');
+    previous.removeAttribute?.("src");
   }
   target.playbackRate = rate;
   target.src = audioUrl(t.audio.opus);
   target.load();
-  target.addEventListener('loadedmetadata', () => {
-    if (position > 0) {
-      try {
-        target.currentTime = Math.min(position, Number.isFinite(target.duration) ? target.duration : position);
-      } catch {
-        /* 少数 UA 拒绝写进度 */
+  target.addEventListener(
+    "loadedmetadata",
+    () => {
+      if (position > 0) {
+        try {
+          target.currentTime = Math.min(
+            position,
+            Number.isFinite(target.duration) ? target.duration : position,
+          );
+        } catch {
+          /* 少数 UA 拒绝写进度 */
+        }
       }
-    }
-    if (wasPlaying) void target.play().catch(() => { player.playing = false; });
-  }, { once: true });
+      if (wasPlaying)
+        void target.play().catch(() => {
+          player.playing = false;
+        });
+    },
+    { once: true },
+  );
 }
 
 /** 媒体事件绑定：真实播放状态 → player.playing / 进度快照；同一元素只绑定一次。 */
@@ -383,26 +528,26 @@ function bindMediaEvents(el: PlayerMedia): void {
   gAudio.__anyunBoundEvents ??= new WeakSet();
   if (gAudio.__anyunBoundEvents.has(el)) return;
   gAudio.__anyunBoundEvents.add(el);
-  el.addEventListener('play', () => {
+  el.addEventListener("play", () => {
     gAudio.__anyunSyncSleep?.();
     void gAudio.__anyunSleepAudio?.resume();
     if (el.paused) return;
     player.playing = true;
-    setMediaPlaybackState('playing');
-    notifySessionSync('progress-now');
+    setMediaPlaybackState("playing");
+    notifySessionSync("progress-now");
   });
-  el.addEventListener('pause', () => {
+  el.addEventListener("pause", () => {
     player.playing = false;
-    setMediaPlaybackState('paused');
-    notifySessionSync('progress-now');
+    setMediaPlaybackState("paused");
+    notifySessionSync("progress-now");
   });
-  el.addEventListener('ended', () => {
+  el.addEventListener("ended", () => {
     player.playing = false;
-    setMediaPlaybackState('paused');
-    notifySessionSync('progress-now');
+    setMediaPlaybackState("paused");
+    notifySessionSync("progress-now");
   });
-  el.addEventListener('seeked', () => notifySessionSync('progress-now'));
-  el.addEventListener('timeupdate', () => saveSessionProgress());
+  el.addEventListener("seeked", () => notifySessionSync("progress-now"));
+  el.addEventListener("timeupdate", () => saveSessionProgress());
 }
 
 /** 当前该用哪个媒体元素：视频轨且画面组件已挂载 → <video>，否则音频单例。 */
@@ -415,13 +560,27 @@ function currentMedia(): PlayerMedia {
 
 function ensureAudio(): HTMLAudioElement {
   if (usesNativeAudio()) {
-    nativeAudio ??= new NativeAudio(nativeConfig, applyNativeState, (message, loading = false) => { player.error = message; player.loading = loading; });
+    nativeAudio ??= new NativeAudio(
+      nativeConfig,
+      applyNativeState,
+      (message, loading = false) => {
+        player.error = message;
+        player.loading = loading;
+      },
+    );
     return nativeAudio as unknown as HTMLAudioElement;
   }
   if (!gAudio.__anyunAudio) {
     const a = new Audio();
-    a.preload = 'metadata';
-    attachAudioRenewal(a,()=>player.track?.queueEntryId??'',message=>{player.error=message;player.loading=false;});
+    a.preload = "metadata";
+    attachAudioRenewal(
+      a,
+      () => player.track?.queueEntryId ?? "",
+      (message) => {
+        player.error = message;
+        player.loading = false;
+      },
+    );
     a.playbackRate = player.playbackRate; // 创建时即应用当前倍速
     // 一次性绑定：audio 的真实播放状态 → player.playing（M4 状态真实）
     bindMediaEvents(a);
@@ -438,35 +597,40 @@ function fixFakePlaying() {
 }
 gAudio.__anyunFixFake = fixFakePlaying;
 
-if (typeof window !== 'undefined' && !usesNativeAudio() && !gAudio.__anyunWatchdog) {
+if (
+  typeof window !== "undefined" &&
+  !usesNativeAudio() &&
+  !gAudio.__anyunWatchdog
+) {
   gAudio.__anyunWatchdog = true;
   // 声明为媒体播放会话：支持的平台据此改善锁屏控件与混音处理（不支持则忽略）
   try {
-    const as = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
-    if (as) as.type = 'playback';
+    const as = (navigator as unknown as { audioSession?: { type: string } })
+      .audioSession;
+    if (as) as.type = "playback";
   } catch {
     /* 忽略 */
   }
   // 看门狗：每秒对账一次；回前台立刻对账（OS 抢占无法阻止，只保证状态诚实）
   setInterval(() => gAudio.__anyunFixFake?.(), 1000);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
       gAudio.__anyunFixFake?.();
       gAudio.__anyunSyncSleep?.();
       void gAudio.__anyunSleepAudio?.resume();
       // 回前台时刷新系统浮层状态，避免卡片停留在过期状态
       const a = gAudio.__anyunAudio;
-      if (!player.track) setMediaPlaybackState('none');
-      else setMediaPlaybackState(a && !a.paused ? 'playing' : 'paused');
+      if (!player.track) setMediaPlaybackState("none");
+      else setMediaPlaybackState(a && !a.paused ? "playing" : "paused");
     } else {
       writeSessionSnapshot(); // 切后台兜底保存
-      notifySessionSync('flush');
+      notifySessionSync("flush");
     }
   });
 }
 
 function playCurrent() {
-  player.error = '';
+  player.error = "";
   const t = player.playlist[player.pos];
   if (!t) {
     player.track = null;
@@ -476,12 +640,24 @@ function playCurrent() {
   player.loading = true;
   const a = getAudio(); // Resume a suspended gain graph within the track-selection gesture.
   if (gAudio.__anyunBound && gAudio.__anyunBound !== a) {
-    try { gAudio.__anyunBound.pause(); } catch { /* 忽略 */ }
+    try {
+      gAudio.__anyunBound.pause();
+    } catch {
+      /* 忽略 */
+    }
   }
   gAudio.__anyunBound = a;
   a.src = audioUrl(t.audio.opus);
   a.load();
-  a.play().catch((e) => { if(player.track?.queueEntryId!==t.queueEntryId)return;player.loading=false;player.playing=false;player.error=e?.name==='NotAllowedError'?'队列已就绪，点击播放': '播放未能开始，请点击播放重试'; });
+  a.play().catch((e) => {
+    if (player.track?.queueEntryId !== t.queueEntryId) return;
+    player.loading = false;
+    player.playing = false;
+    player.error =
+      e?.name === "NotAllowedError"
+        ? "队列已就绪，点击播放"
+        : "播放未能开始，请点击播放重试";
+  });
   updateMediaSession(t);
   scheduleSessionSave();
 }
@@ -492,8 +668,11 @@ let mediaHandlersBound = false;
 
 /** 系统媒体浮层的 metadata：有歌词时「歌名」处放当前歌词、「作者」处放歌名；无歌词保持原样 */
 function buildMetadata(t: Track, lyricText: string | null): MediaMetadata {
-  const md = typeof t.audio.startAt === 'number' && Number.isFinite(t.audio.startAt) ? dateCard(t.audio.startAt).md : '';
-  const name = t.audio.title || '（未识别）';
+  const md =
+    typeof t.audio.startAt === "number" && Number.isFinite(t.audio.startAt)
+      ? dateCard(t.audio.startAt).md
+      : "";
+  const name = t.audio.title || "（未识别）";
   // owner 2026-11-01：iOS 对每次元数据更新都会重取 artwork 造成封面闪烁 → 不再提供专辑图
   return new MediaMetadata({
     title: lyricText ?? name,
@@ -504,32 +683,36 @@ function buildMetadata(t: Track, lyricText: string | null): MediaMetadata {
 
 // 歌词 → 系统浮层的去重缓存：同一曲目同一行不重复构造 MediaMetadata
 let mdLineIdx = -1;
-let mdClipFile = '';
+let mdClipFile = "";
 
 function updateMediaSession(t: Track) {
   if (usesNativeAudio()) return;
-  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+  if (typeof navigator === "undefined" || !("mediaSession" in navigator))
+    return;
   const ms = navigator.mediaSession;
   mdLineIdx = -1;
-  mdClipFile = '';
+  mdClipFile = "";
   ms.metadata = buildMetadata(t, null);
   if (!mediaHandlersBound) {
     mediaHandlersBound = true;
-    ms.setActionHandler('play', () => {
+    ms.setActionHandler("play", () => {
       getAudio()
         .play()
-        .catch((e) => console.warn('[media] 系统播放按钮被浏览器拒绝：', e));
+        .catch((e) => console.warn("[media] 系统播放按钮被浏览器拒绝：", e));
     });
-    ms.setActionHandler('pause', () => getAudio().pause());
-    ms.setActionHandler('previoustrack', () => step(-1));
-    ms.setActionHandler('nexttrack', () => step(1));
-    ms.setActionHandler('seekbackward', (d) => {
+    ms.setActionHandler("pause", () => getAudio().pause());
+    ms.setActionHandler("previoustrack", () => step(-1));
+    ms.setActionHandler("nexttrack", () => step(1));
+    ms.setActionHandler("seekbackward", (d) => {
       const a = getAudio();
       a.currentTime = Math.max(0, a.currentTime - (d?.seekOffset ?? 10));
     });
-    ms.setActionHandler('seekforward', (d) => {
+    ms.setActionHandler("seekforward", (d) => {
       const a = getAudio();
-      a.currentTime = Math.min(a.duration || 0, a.currentTime + (d?.seekOffset ?? 10));
+      a.currentTime = Math.min(
+        a.duration || 0,
+        a.currentTime + (d?.seekOffset ?? 10),
+      );
     });
   }
 }
@@ -537,22 +720,27 @@ function updateMediaSession(t: Track) {
 /** 播放进度变化时把当前歌词行同步到系统媒体浮层（仅在有歌词的曲目上生效） */
 export function syncLyricMetadata(t: Track | null, pos: number) {
   if (usesNativeAudio()) return;
-  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+  if (typeof navigator === "undefined" || !("mediaSession" in navigator))
+    return;
   if (!t || !hasLyrics(t.audio) || !Number.isFinite(pos)) return;
-  const idx = lyricDisplayIndexAt(t.audio.lyrics, pos, (t.audio.duration ?? 0));
+  const idx = lyricDisplayIndexAt(t.audio.lyrics, pos, t.audio.duration ?? 0);
   // 同刻多行（含尾部超界折叠行）只推第一行（owner 2026-11-07：元数据无动画延迟概念）
-  const group = sameTimeGroupBounds(t.audio.lyrics, idx, (t.audio.duration ?? 0));
+  const group = sameTimeGroupBounds(t.audio.lyrics, idx, t.audio.duration ?? 0);
   const metaIdx = group ? group[0] : -1;
   if (metaIdx === mdLineIdx && mdClipFile === t.audio.opus) return;
   mdLineIdx = metaIdx;
   mdClipFile = t.audio.opus;
-  navigator.mediaSession.metadata = buildMetadata(t, metaIdx < 0 ? null : t.audio.lyrics![metaIdx].text);
+  navigator.mediaSession.metadata = buildMetadata(
+    t,
+    metaIdx < 0 ? null : t.audio.lyrics![metaIdx].text,
+  );
 }
 
 /** 同步系统浮层播放状态：不设的 UA 只能靠猜，iOS/macOS 锁屏控件可能因此卡在过期状态 */
-export function setMediaPlaybackState(s: 'none' | 'paused' | 'playing') {
+export function setMediaPlaybackState(s: "none" | "paused" | "playing") {
   if (usesNativeAudio()) return;
-  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+  if (typeof navigator === "undefined" || !("mediaSession" in navigator))
+    return;
   try {
     navigator.mediaSession.playbackState = s;
   } catch {
@@ -563,8 +751,10 @@ export function setMediaPlaybackState(s: 'none' | 'paused' | 'playing') {
 /** 播放进度上报给系统浮层（timeupdate 里调用）；倍速跟实际值，防进度漂移 */
 export function reportPlaybackState(duration: number, position: number) {
   if (usesNativeAudio()) return;
-  if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
-  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(position)) return;
+  if (typeof navigator === "undefined" || !("mediaSession" in navigator))
+    return;
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(position))
+    return;
   try {
     navigator.mediaSession.setPositionState({
       duration,
@@ -576,10 +766,18 @@ export function reportPlaybackState(duration: number, position: number) {
   }
 }
 
-function allowQueueChange(list:Track[],replace=false){try{assertQueueBudget(player.playlist,list,{replace});return true;}catch(e){player.error=e instanceof Error?e.message:'队列超过安全预算';return false;}}
+function allowQueueChange(list: Track[], replace = false) {
+  try {
+    assertQueueBudget(player.playlist, list, { replace });
+    return true;
+  } catch (e) {
+    player.error = e instanceof Error ? e.message : "队列超过安全预算";
+    return false;
+  }
+}
 /** 采纳一个播放列表并从第 i 项开始播放 */
 export function adopt(list: Track[], i: number) {
-  if (!list[i]||!allowQueueChange(list,true)) return;
+  if (!list[i] || !allowQueueChange(list, true)) return;
   nativeQueueMapped = true;
   player.playlist = list;
   player.pos = i;
@@ -598,8 +796,8 @@ export function insertRange(tracks: Track[]): number {
 
 /** 把一组曲目插到队列最前面并切到 list[i]（默认第一首）；既有队列整体后移保留，随机回退栈同步平移 */
 export function prependAt(list: Track[], i = 0) {
-  if (!list[i]||!allowQueueChange(list)) return;
-  list = list.map(t => makeTrack(t.audio));
+  if (!list[i] || !allowQueueChange(list)) return;
+  list = list.map((t) => makeTrack(t.audio));
   const n = list.length;
   player.history = player.history.map((h) => h + n);
   player.shuffleRedo = player.shuffleRedo.map((h) => h + n);
@@ -623,9 +821,12 @@ export function playAt(i: number) {
 export function removeAt(index: number) {
   if (index < 0 || index >= player.playlist.length) return;
   player.playlist = player.playlist.filter((_, i) => i !== index);
-  player.history = player.history.filter(h => h !== index).map(h => h > index ? h - 1 : h);
+  player.history = player.history
+    .filter((h) => h !== index)
+    .map((h) => (h > index ? h - 1 : h));
   player.shuffleRedo = player.shuffleRedo
-    .filter(h => h !== index).map(h => h > index ? h - 1 : h);
+    .filter((h) => h !== index)
+    .map((h) => (h > index ? h - 1 : h));
   if (index < player.pos) {
     player.pos -= 1;
   } else if (index === player.pos) {
@@ -654,9 +855,10 @@ export function moveTrack(from: number, to: number) {
   } else if (from > player.pos && to <= player.pos) {
     player.pos += 1;
   }
-  const remap = (h: number) => player.playlist.findIndex(t => t.queueEntryId === old[h]?.queueEntryId);
-  player.history = player.history.map(remap).filter(h => h >= 0);
-  player.shuffleRedo = player.shuffleRedo.map(remap).filter(h => h >= 0);
+  const remap = (h: number) =>
+    player.playlist.findIndex((t) => t.queueEntryId === old[h]?.queueEntryId);
+  player.history = player.history.map(remap).filter((h) => h >= 0);
+  player.shuffleRedo = player.shuffleRedo.map(remap).filter((h) => h >= 0);
   scheduleSessionSave();
 }
 
@@ -674,7 +876,7 @@ export function clearQueue() {
     } catch {
       /* 某些 UA 在无 src 时拒绝写 currentTime */
     }
-    a.removeAttribute('src');
+    a.removeAttribute("src");
     a.load();
   }
 
@@ -689,8 +891,8 @@ export function clearQueue() {
   player.sessionRestored = false;
   nativeQueueMapped = true;
 
-  setMediaPlaybackState('none');
-  if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+  setMediaPlaybackState("none");
+  if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
     try {
       navigator.mediaSession.metadata = null;
     } catch {
@@ -702,7 +904,7 @@ export function clearQueue() {
     clearTimeout(sessionSaveTimer);
     sessionSaveTimer = null;
   }
-  if (typeof window !== 'undefined') {
+  if (typeof window !== "undefined") {
     try {
       window.localStorage.removeItem(SESSION_KEY);
     } catch {
@@ -714,7 +916,7 @@ export function clearQueue() {
   // 正在 applyNativeState）任一为假，空队列就到不了原生，原生继续持有曲目，
   // 下一次 publish 会把队列重新带回 UI（真机 #25 症状：只暂停+归零，没清掉）。
   if (native) flushNativeClear();
-  notifySessionSync('queue');
+  notifySessionSync("queue");
 }
 
 /**
@@ -727,14 +929,14 @@ function flushNativeClear() {
   if (!nativeAudio) return;
   const config = nativeConfig();
   void nativeAudio.clear(config).then(
-    () => console.info('[clear] native queue cleared'),
-    error => console.warn('[clear] native clear failed', error),
+    () => console.info("[clear] native queue cleared"),
+    (error) => console.warn("[clear] native clear failed", error),
   );
 }
 
 /** 切到随机/关闭随机（保留为旧调用点的薄封装；UI 已改用三态循环） */
 export function toggleShuffle() {
-  setPlayMode(player.mode === 'random' ? 'sequential' : 'random');
+  setPlayMode(player.mode === "random" ? "sequential" : "random");
 }
 
 /** 把当前曲记入随机历史与已播（切走前调用） */
@@ -750,11 +952,19 @@ function recordVisit() {
 
 /** 在当前列表里随机挑一首：已播过的「曲目」不抽；开「随机避开同名」时同名已播歌一并回避；全播过则重置池 */
 export function playRandom() {
-  if (usesNativeAudio()) { ensureAudio(); void nativeAudio!.command('random').catch(() => {}); return; }
+  if (usesNativeAudio()) {
+    ensureAudio();
+    void nativeAudio!.command("random").catch(() => {});
+    return;
+  }
   if (player.playlist.length === 0) return;
   const keys = player.playlist.map(trackKey);
   const avoid = player.shuffleSkipSameTitle
-    ? shuffleAvoidIdx(player.playlist.map((t) => t.audio.title), keys, player.playedTitles)
+    ? shuffleAvoidIdx(
+        player.playlist.map((t) => t.audio.title),
+        keys,
+        player.playedTitles,
+      )
     : undefined;
   const pick = pickShuffleIndex(keys, player.playedTitles, player.pos, avoid);
   if (!pick) return;
@@ -767,13 +977,25 @@ export function playRandom() {
  * 与随机抽曲共用 pickShuffleIndex / 回退栈，避免按钮态与实际行为脱节。 */
 export function hasNextTrack(): boolean {
   const n = player.playlist.length;
-  if (player.mode === 'random') {
+  if (player.mode === "random") {
     if (n < 2) return false; // 单曲队列没有「另一首」可换
     const keys = player.playlist.map(trackKey);
     const avoid = player.shuffleSkipSameTitle
-      ? shuffleAvoidIdx(player.playlist.map((t) => t.audio.title), keys, player.playedTitles)
+      ? shuffleAvoidIdx(
+          player.playlist.map((t) => t.audio.title),
+          keys,
+          player.playedTitles,
+        )
       : undefined;
-    return peekShuffleNext(keys, player.playedTitles, player.pos, player.shuffleRedo, avoid) != null;
+    return (
+      peekShuffleNext(
+        keys,
+        player.playedTitles,
+        player.pos,
+        player.shuffleRedo,
+        avoid,
+      ) != null
+    );
   }
   const cur = player.pos >= 0 ? player.pos : 0;
   return cur < n - 1;
@@ -789,32 +1011,59 @@ function stepTo(i: number) {
 }
 
 export function playAudio(audio: DiaryAudio) {
-  const hit = player.playlist.findIndex(t => t.audio.id === audio.id);
-  if (hit >= 0) { if (hit !== player.pos) recordVisit(); player.pos = hit; playCurrent(); return; }
-  const candidate=makeTrack(audio);if(!allowQueueChange([candidate]))return;
+  const hit = player.playlist.findIndex((t) => t.audio.id === audio.id);
+  if (hit >= 0) {
+    if (hit !== player.pos) recordVisit();
+    player.pos = hit;
+    playCurrent();
+    return;
+  }
+  const candidate = makeTrack(audio);
+  if (!allowQueueChange([candidate])) return;
   const at = player.pos < 0 ? 0 : player.pos + 1;
   recordVisit();
-  player.history = player.history.map(h => h >= at ? h + 1 : h);
-  player.shuffleRedo = player.shuffleRedo.map(h => h >= at ? h + 1 : h);
-  player.playlist = [...player.playlist.slice(0, at), candidate, ...player.playlist.slice(at)];
-  player.pos = at; playCurrent();
+  player.history = player.history.map((h) => (h >= at ? h + 1 : h));
+  player.shuffleRedo = player.shuffleRedo.map((h) => (h >= at ? h + 1 : h));
+  player.playlist = [
+    ...player.playlist.slice(0, at),
+    candidate,
+    ...player.playlist.slice(at),
+  ];
+  player.pos = at;
+  playCurrent();
 }
 let entrySequence = 0;
 export function makeTrack(audio: PlaybackAudio): Track {
-  return { queueEntryId: String(Date.now()) + '-' + (++entrySequence) + '-' + Math.random(), audio };
+  return {
+    queueEntryId:
+      String(Date.now()) + "-" + ++entrySequence + "-" + Math.random(),
+    audio,
+  };
 }
 export function prependTracks(list: Track[] | DiaryAudio[], i = 0) {
-  prependAt(list.map(t => makeTrack('audio' in t ? t.audio : t)), i);
+  prependAt(
+    list.map((t) => makeTrack("audio" in t ? t.audio : t)),
+    i,
+  );
 }
 
 /** 在当前播放列表中上/下一首；随机模式：上一曲压栈当前曲并弹历史，下一曲优先按栈弹回（先入后出），栈空才随机。
  * 单曲循环 / 顺序：手动上/下一首仍按队列顺序走（循环只影响「自然播完」）。 */
 export function step(delta: number) {
-  if (usesNativeAudio()) { ensureAudio(); void nativeAudio!.command(delta > 0 ? 'next' : 'previous').catch(() => {}); return; }
-  if (player.mode === 'random') {
+  if (usesNativeAudio()) {
+    ensureAudio();
+    void nativeAudio!.command(delta > 0 ? "next" : "previous").catch(() => {});
+    return;
+  }
+  if (player.mode === "random") {
     if (delta > 0) {
       const nxt = player.shuffleRedo.pop();
-      if (nxt != null && nxt >= 0 && nxt < player.playlist.length && nxt !== player.pos) {
+      if (
+        nxt != null &&
+        nxt >= 0 &&
+        nxt < player.playlist.length &&
+        nxt !== player.pos
+      ) {
         recordVisit(); // 跳回的曲也记历史：再按上一曲仍可返回
         player.pos = nxt;
         playCurrent();
@@ -840,8 +1089,8 @@ export function step(delta: number) {
 
 /* ---------- 会话快照：刷新后恢复队列/进度（保持暂停，绝不自动出声） ---------- */
 
-const SESSION_KEY = 'anyun-session-v2';
-const LEGACY_SESSION_KEY = 'anyun-session-v1';
+const SESSION_KEY = "anyun-session-v2";
+const LEGACY_SESSION_KEY = "anyun-session-v1";
 const knownSessionAudios = new Map<string, DiaryAudio>();
 let sessionSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let lastProgressSave = 0;
@@ -857,7 +1106,9 @@ type SessionSnapshot = {
   skipSame: boolean;
   dedup: boolean;
   rate: number;
-  history?: number[]; redo?: number[]; played?: string[];
+  history?: number[];
+  redo?: number[];
+  played?: string[];
   /** Wall-clock time of this snapshot; used to choose local vs cloud at login. */
   updatedAt?: number;
 };
@@ -870,18 +1121,20 @@ function collectSnapshot(updatedAt = Date.now()): SessionSnapshot | null {
     queue: JSON.parse(JSON.stringify(player.playlist)),
     cur: player.pos,
     t: a && Number.isFinite(a.currentTime) ? a.currentTime : 0,
-    shuffle: player.mode === 'random',
+    shuffle: player.mode === "random",
     mode: player.mode,
     skipSame: player.shuffleSkipSameTitle,
     dedup: player.dedupByName,
     rate: player.playbackRate,
-    history: [...player.history], redo: [...player.shuffleRedo], played: [...player.playedTitles],
+    history: [...player.history],
+    redo: [...player.shuffleRedo],
+    played: [...player.playedTitles],
     updatedAt,
   };
 }
 
 function writeSessionSnapshot(updatedAt?: number) {
-  if (typeof window === 'undefined' || nativeBootstrapPending) return;
+  if (typeof window === "undefined" || nativeBootstrapPending) return;
   const snap = collectSnapshot(updatedAt);
   try {
     if (snap) window.localStorage.setItem(SESSION_KEY, JSON.stringify(snap));
@@ -893,12 +1146,15 @@ function writeSessionSnapshot(updatedAt?: number) {
 
 /** Timestamp of the last local session snapshot (0 when absent/legacy). */
 export function readLocalSessionUpdatedAt(): number {
-  if (typeof window === 'undefined') return 0;
+  if (typeof window === "undefined") return 0;
   try {
     const raw = window.localStorage.getItem(SESSION_KEY);
     if (!raw) return 0;
     const parsed = JSON.parse(raw) as { updatedAt?: unknown };
-    return typeof parsed?.updatedAt === 'number' && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : 0;
+    return typeof parsed?.updatedAt === "number" &&
+      Number.isFinite(parsed.updatedAt)
+      ? parsed.updatedAt
+      : 0;
   } catch {
     return 0;
   }
@@ -907,8 +1163,8 @@ export function readLocalSessionUpdatedAt(): number {
 /** 变更后去抖保存（队列/开关类变更调用） */
 export function scheduleSessionSave() {
   syncNative();
-  notifySessionSync('queue');
-  if (typeof window === 'undefined') return;
+  notifySessionSync("queue");
+  if (typeof window === "undefined") return;
   if (sessionSaveTimer) clearTimeout(sessionSaveTimer);
   sessionSaveTimer = setTimeout(writeSessionSnapshot, 300);
 }
@@ -919,12 +1175,24 @@ export function saveSessionProgress() {
   if (now - lastProgressSave < 5000) return;
   lastProgressSave = now;
   writeSessionSnapshot();
-  notifySessionSync('progress');
+  notifySessionSync("progress");
 }
 
 function validSnapshotTrack(t: unknown): t is Track {
- const x = t as Track;
- return !!x && typeof x.queueEntryId === 'string' && !!x.audio && typeof x.audio.id === 'string' && typeof x.audio.opus === 'string' && ((typeof x.audio.monthId === 'string' && Number.isFinite(x.audio.startAt)) || (x.audio.legacyNative === true && x.audio.startAt == null && x.audio.monthId == null && x.audio.opus.startsWith('https://')));
+  const x = t as Track;
+  return (
+    !!x &&
+    typeof x.queueEntryId === "string" &&
+    !!x.audio &&
+    typeof x.audio.id === "string" &&
+    typeof x.audio.opus === "string" &&
+    ((typeof x.audio.monthId === "string" &&
+      Number.isFinite(x.audio.startAt)) ||
+      (x.audio.legacyNative === true &&
+        x.audio.startAt == null &&
+        x.audio.monthId == null &&
+        x.audio.opus.startsWith("https://")))
+  );
 }
 
 /** Missing or ambiguous references defer the entire migration; v1 is never modified. */
@@ -932,19 +1200,29 @@ function migrateLegacySession(): SessionSnapshot | null {
   const raw = window.localStorage.getItem(LEGACY_SESSION_KEY);
   if (!raw || player.playlist.length) return null;
   const old = JSON.parse(raw);
-  if (old?.v !== 1 || !Array.isArray(old.queue) || !Number.isInteger(old.cur)) return null;
+  if (old?.v !== 1 || !Array.isArray(old.queue) || !Number.isInteger(old.cur))
+    return null;
   const queue: Track[] = [];
   for (const ref of old.queue) {
-    const matches = [...knownSessionAudios.values()].filter(audio => {
-      if (typeof ref === 'string') return audio.file === ref || audio.opus === ref;
-      if (!ref || typeof ref !== 'object') return false;
-      const legacy = audio as DiaryAudio & { recFile?: string; clipFile?: string };
-      if (typeof ref.recFile === 'string' && typeof ref.clipFile === 'string') {
-        return (legacy.recFile === ref.recFile && (legacy.clipFile ?? audio.file) === ref.clipFile)
-          || audio.file === ref.recFile + '/' + ref.clipFile;
+    const matches = [...knownSessionAudios.values()].filter((audio) => {
+      if (typeof ref === "string")
+        return audio.file === ref || audio.opus === ref;
+      if (!ref || typeof ref !== "object") return false;
+      const legacy = audio as DiaryAudio & {
+        recFile?: string;
+        clipFile?: string;
+      };
+      if (typeof ref.recFile === "string" && typeof ref.clipFile === "string") {
+        return (
+          (legacy.recFile === ref.recFile &&
+            (legacy.clipFile ?? audio.file) === ref.clipFile) ||
+          audio.file === ref.recFile + "/" + ref.clipFile
+        );
       }
-      return (typeof ref.file === 'string' && audio.file === ref.file)
-        || (typeof ref.opus === 'string' && audio.opus === ref.opus);
+      return (
+        (typeof ref.file === "string" && audio.file === ref.file) ||
+        (typeof ref.opus === "string" && audio.opus === ref.opus)
+      );
     });
     if (matches.length !== 1) return null;
     queue.push(makeTrack(JSON.parse(JSON.stringify(matches[0]))));
@@ -962,23 +1240,31 @@ export function __resetSessionGuardForTest() {
 
 /** 启动恢复：读快照 → 重建队列 → 预载当前曲到进度处（保持暂停）；仅浏览器调用一次 */
 export function initSession() {
-  if (typeof window === 'undefined' || gAudio.__anyunSessionInit) return;
+  if (typeof window === "undefined" || gAudio.__anyunSessionInit) return;
   if (usesNativeAudio() && !nativeBootstrapDone) {
     nativeBootstrapDone = true;
     nativeBootstrapPending = true;
     ensureAudio();
-    void nativeAudio!.ready.then(state => {
-      nativeBootstrapPending = false;
-      if (state.queue.length || player.playlist.length) {
-        player.sessionRestored = true; gAudio.__anyunSessionInit = true;
-        // Native restoration hydrates lyrics itself. Startup only reads native state:
-        // refresh metadata for queues persisted by an earlier native build, but native
-        // state owns playback and valid sleep timers; do not overwrite it on startup.
-      } else initSession();
-    }).catch(() => {});
+    void nativeAudio!.ready
+      .then((state) => {
+        nativeBootstrapPending = false;
+        if (state.queue.length || player.playlist.length) {
+          player.sessionRestored = true;
+          gAudio.__anyunSessionInit = true;
+          // Native restoration hydrates lyrics itself. Startup only reads native state:
+          // refresh metadata for queues persisted by an earlier native build, but native
+          // state owns playback and valid sleep timers; do not overwrite it on startup.
+        } else initSession();
+      })
+      .catch(() => {});
     return;
   }
-  if (typeof window === 'undefined' || nativeBootstrapPending || gAudio.__anyunSessionInit) return;
+  if (
+    typeof window === "undefined" ||
+    nativeBootstrapPending ||
+    gAudio.__anyunSessionInit
+  )
+    return;
   let snap: SessionSnapshot | null = null;
   try {
     const raw = window.localStorage.getItem(SESSION_KEY);
@@ -989,7 +1275,7 @@ export function initSession() {
         p.v === 2 &&
         Array.isArray(p.queue) &&
         p.queue.every(validSnapshotTrack) &&
-        typeof p.cur === 'number'
+        typeof p.cur === "number"
       ) {
         snap = p;
       }
@@ -1001,10 +1287,20 @@ export function initSession() {
   if (!snap) {
     try {
       // Any existing v2 wins, even if a newer client wrote an unknown schema.
-      if (window.localStorage.getItem(SESSION_KEY)) { gAudio.__anyunSessionInit = true; return; }
+      if (window.localStorage.getItem(SESSION_KEY)) {
+        gAudio.__anyunSessionInit = true;
+        return;
+      }
       snap = migrateLegacySession();
-      if (!snap && window.localStorage.getItem(LEGACY_SESSION_KEY) && !player.playlist.length) return;
-    } catch { return; }
+      if (
+        !snap &&
+        window.localStorage.getItem(LEGACY_SESSION_KEY) &&
+        !player.playlist.length
+      )
+        return;
+    } catch {
+      return;
+    }
   }
   gAudio.__anyunSessionInit = true;
 
@@ -1012,38 +1308,54 @@ export function initSession() {
     const tracks = snap.queue;
     if (tracks.length > 0) {
       const origFile =
-        snap.cur >= 0 && snap.cur < snap.queue.length ? snap.queue[snap.cur] : null;
+        snap.cur >= 0 && snap.cur < snap.queue.length
+          ? snap.queue[snap.cur]
+          : null;
       const cur = origFile ? snap.cur : -1;
       player.playlist = tracks;
-      const indices = (value: unknown) => Array.isArray(value) ? value.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < tracks.length) : [];
+      const indices = (value: unknown) =>
+        Array.isArray(value)
+          ? value.filter(
+              (i): i is number =>
+                Number.isInteger(i) && i >= 0 && i < tracks.length,
+            )
+          : [];
       player.history = indices(snap.history);
       player.shuffleRedo = indices(snap.redo);
-      player.playedTitles = Array.isArray(snap.played) ? snap.played.filter(x => typeof x === 'string') : [];
+      player.playedTitles = Array.isArray(snap.played)
+        ? snap.played.filter((x) => typeof x === "string")
+        : [];
       player.track = tracks[cur] ?? null;
       player.pos = cur;
-      player.mode = isPlayMode(snap.mode) ? snap.mode : snap.shuffle ? 'random' : 'sequential';
-      player.shuffle = player.mode === 'random';
+      player.mode = isPlayMode(snap.mode)
+        ? snap.mode
+        : snap.shuffle
+          ? "random"
+          : "sequential";
+      player.shuffle = player.mode === "random";
       player.shuffleSkipSameTitle = snap.skipSame !== false;
       player.dedupByName = snap.dedup !== false;
-      if (Number.isFinite(snap.rate) && snap.rate > 0) player.playbackRate = clampRate(snap.rate);
+      if (Number.isFinite(snap.rate) && snap.rate > 0)
+        player.playbackRate = clampRate(snap.rate);
       player.sessionRestored = true;
       if (cur >= 0) {
         player.track = tracks[cur];
         const a = ensureAudio();
-        a.pause(); player.playing = false;
+        a.pause();
+        player.playing = false;
         a.src = audioUrl(tracks[cur].audio.opus);
         const t0 = Number.isFinite(snap.t) && snap.t > 0 ? snap.t : 0;
         const onMeta = () => {
-          a.removeEventListener('loadedmetadata', onMeta);
+          a.removeEventListener("loadedmetadata", onMeta);
           try {
             const d = Number.isFinite(a.duration) ? a.duration : 0;
             a.currentTime = d > 0 ? Math.min(t0, Math.max(0, d - 0.5)) : t0;
           } catch {
             /* 忽略 */
           }
-          setMediaPlaybackState('paused');
+          setMediaPlaybackState("paused");
         };
-        a.addEventListener('loadedmetadata', onMeta);
+        a.addEventListener("loadedmetadata", onMeta);
         a.load();
         // 不调用 play()：刷新后保持暂停，等用户点播放
       }
@@ -1058,9 +1370,9 @@ export function initSession() {
   }
 
   // 关页兜底（pagehide 是移动端唯一可靠的卸载点；visibilitychange 在看门狗块里）
-  window.addEventListener('pagehide', () => {
+  window.addEventListener("pagehide", () => {
     writeSessionSnapshot();
-    notifySessionSync('flush');
+    notifySessionSync("flush");
   });
 }
 
@@ -1080,39 +1392,57 @@ export interface SyncedPlaybackState {
 }
 
 export function applySyncedState(state: SyncedPlaybackState): void {
-  if (!state || !Array.isArray(state.queue)) throw new Error('无效的同步状态');
-  if (sessionSaveTimer) { clearTimeout(sessionSaveTimer); sessionSaveTimer = null; }
+  if (!state || !Array.isArray(state.queue)) throw new Error("无效的同步状态");
+  if (sessionSaveTimer) {
+    clearTimeout(sessionSaveTimer);
+    sessionSaveTimer = null;
+  }
   if (state.queue.length === 0) {
     clearQueue();
     return;
   }
   const tracks = state.queue;
-  const cur = Number.isInteger(state.cur) && state.cur >= 0 && state.cur < tracks.length ? state.cur : -1;
+  const cur =
+    Number.isInteger(state.cur) && state.cur >= 0 && state.cur < tracks.length
+      ? state.cur
+      : -1;
   player.playlist = tracks;
   player.pos = cur;
   player.track = tracks[cur] ?? null;
-  const indices = (value: unknown) => Array.isArray(value)
-    ? value.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < tracks.length)
-    : [];
+  const indices = (value: unknown) =>
+    Array.isArray(value)
+      ? value.filter(
+          (i): i is number =>
+            Number.isInteger(i) && i >= 0 && i < tracks.length,
+        )
+      : [];
   player.history = indices(state.history);
   player.shuffleRedo = indices(state.redo);
-  player.playedTitles = Array.isArray(state.played) ? state.played.filter(x => typeof x === 'string') : [];
-  player.mode = isPlayMode(state.mode) ? state.mode : 'sequential';
-  player.shuffle = player.mode === 'random';
+  player.playedTitles = Array.isArray(state.played)
+    ? state.played.filter((x) => typeof x === "string")
+    : [];
+  player.mode = isPlayMode(state.mode) ? state.mode : "sequential";
+  player.shuffle = player.mode === "random";
   player.shuffleSkipSameTitle = state.skipSame !== false;
   player.dedupByName = state.dedup !== false;
-  if (Number.isFinite(state.rate) && state.rate > 0) player.playbackRate = clampRate(state.rate);
+  if (Number.isFinite(state.rate) && state.rate > 0)
+    player.playbackRate = clampRate(state.rate);
   player.sessionRestored = true;
   player.loading = false;
   player.playing = false;
-  player.error = '';
+  player.error = "";
 
   try {
     window.localStorage.setItem(MODE_KEY, player.mode);
     window.localStorage.setItem(RATE_KEY, String(player.playbackRate));
-    window.localStorage.setItem(DEDUP_KEY, player.dedupByName ? '1' : '0');
-    window.localStorage.setItem(SKIP_SAME_KEY, player.shuffleSkipSameTitle ? '1' : '0');
-  } catch { /* optional */ }
+    window.localStorage.setItem(DEDUP_KEY, player.dedupByName ? "1" : "0");
+    window.localStorage.setItem(
+      SKIP_SAME_KEY,
+      player.shuffleSkipSameTitle ? "1" : "0",
+    );
+  } catch {
+    /* optional */
+  }
 
   if (cur >= 0) {
     const a = ensureAudio();
@@ -1120,24 +1450,33 @@ export function applySyncedState(state: SyncedPlaybackState): void {
     a.src = audioUrl(tracks[cur].audio.opus);
     const t0 = Number.isFinite(state.t) && state.t > 0 ? state.t : 0;
     const onMeta = () => {
-      a.removeEventListener('loadedmetadata', onMeta);
+      a.removeEventListener("loadedmetadata", onMeta);
       try {
         const d = Number.isFinite(a.duration) ? a.duration : 0;
         a.currentTime = d > 0 ? Math.min(t0, Math.max(0, d - 0.5)) : t0;
-      } catch { /* ignore */ }
-      setMediaPlaybackState('paused');
+      } catch {
+        /* ignore */
+      }
+      setMediaPlaybackState("paused");
     };
-    a.addEventListener('loadedmetadata', onMeta);
+    a.addEventListener("loadedmetadata", onMeta);
     a.load();
   } else {
-    setMediaPlaybackState('none');
+    setMediaPlaybackState("none");
   }
   writeSessionSnapshot(state.updatedAt);
 }
 
 /** Apply a remote paused progress reading to the current (already matching) track. */
-export function applySyncedProgress(id: string | null, t: number, updatedAt: number): boolean {
-  if (sessionSaveTimer) { clearTimeout(sessionSaveTimer); sessionSaveTimer = null; }
+export function applySyncedProgress(
+  id: string | null,
+  t: number,
+  updatedAt: number,
+): boolean {
+  if (sessionSaveTimer) {
+    clearTimeout(sessionSaveTimer);
+    sessionSaveTimer = null;
+  }
   const current = player.track;
   if (!id || !current || current.audio.id !== id) return false;
   if (!Number.isFinite(t) || t < 0) return false;
@@ -1148,17 +1487,19 @@ export function applySyncedProgress(id: string | null, t: number, updatedAt: num
     try {
       const d = Number.isFinite(media.duration) ? media.duration : 0;
       media.currentTime = d > 0 ? Math.min(t, Math.max(0, d - 0.5)) : t;
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
     saved = true;
     writeSessionSnapshot(updatedAt);
   };
   if (Number.isFinite(media.duration) && media.duration > 0) apply();
   else {
     const onMeta = () => {
-      media.removeEventListener('loadedmetadata', onMeta);
+      media.removeEventListener("loadedmetadata", onMeta);
       apply();
     };
-    media.addEventListener('loadedmetadata', onMeta);
+    media.addEventListener("loadedmetadata", onMeta);
   }
   return saved || true;
 }
@@ -1167,12 +1508,12 @@ export function applySyncedProgress(id: string | null, t: number, updatedAt: num
 export function stopCurrent() {
   const a = gAudio.__anyunBound ?? getAudio();
   a.pause();
-  a.removeAttribute('src');
+  a.removeAttribute("src");
   player.track = null;
   player.pos = -1;
   a.load();
   player.loading = false;
-  setMediaPlaybackState('none');
+  setMediaPlaybackState("none");
   scheduleSessionSave();
 }
 
@@ -1198,37 +1539,72 @@ export const sleep = $state<{
   activeCustom: SleepCustomParameters; // Detached running snapshot.
   supportsCustomSleep: boolean | null;
   notice: string | null;
-}>({ until: null, started: null, afterTrack: false, remaining: 0, progress: 0, plannedSeconds: 0,
-  fired: false, preset: 'gentle', mode: 'gentle', custom: { ...DEFAULT_SLEEP_CUSTOM }, activeCustom: { ...DEFAULT_SLEEP_CUSTOM }, supportsCustomSleep: null, notice: null });
+}>({
+  until: null,
+  started: null,
+  afterTrack: false,
+  remaining: 0,
+  progress: 0,
+  plannedSeconds: 0,
+  fired: false,
+  preset: "gentle",
+  mode: "gentle",
+  custom: { ...DEFAULT_SLEEP_CUSTOM },
+  activeCustom: { ...DEFAULT_SLEEP_CUSTOM },
+  supportsCustomSleep: null,
+  notice: null,
+});
 
-const SLEEP_CUSTOM_KEY = 'anyun-sleep-custom-v1';
-const SLEEP_PRESET_KEY = 'anyun-sleep-preset-v1';
+const SLEEP_CUSTOM_KEY = "anyun-sleep-custom-v1";
+const SLEEP_PRESET_KEY = "anyun-sleep-preset-v1";
 export function initSleep() {
-  if (typeof window === 'undefined') return;
+  if (typeof window === "undefined") return;
   try {
     const value = window.localStorage.getItem(SLEEP_PRESET_KEY);
     if (isSleepMode(value)) sleep.preset = value;
-  } catch { /* Storage is optional. */ }
-  try { sleep.custom = parseSleepCustom(window.localStorage.getItem(SLEEP_CUSTOM_KEY)); }
-  catch { sleep.custom = { ...DEFAULT_SLEEP_CUSTOM }; }
+  } catch {
+    /* Storage is optional. */
+  }
+  try {
+    sleep.custom = parseSleepCustom(
+      window.localStorage.getItem(SLEEP_CUSTOM_KEY),
+    );
+  } catch {
+    sleep.custom = { ...DEFAULT_SLEEP_CUSTOM };
+  }
 }
 export function setSleepPreset(mode: SleepMode) {
   if (!isSleepMode(mode)) return;
   sleep.preset = mode;
-  try { window.localStorage.setItem(SLEEP_PRESET_KEY, mode); } catch { /* SSR/storage denied */ }
+  try {
+    window.localStorage.setItem(SLEEP_PRESET_KEY, mode);
+  } catch {
+    /* SSR/storage denied */
+  }
 }
 /** Missing capability means old shell (or bootstrap pending), never assume support. */
-export function canStartCustomSleep() { return !usesNativeAudio() || sleep.supportsCustomSleep === true; }
+export function canStartCustomSleep() {
+  return !usesNativeAudio() || sleep.supportsCustomSleep === true;
+}
 export function setSleepCustom(value: unknown) {
   const parameters = validateSleepCustom(value);
   if (!parameters) return false;
   sleep.custom = parameters;
-  try { window.localStorage.setItem(SLEEP_CUSTOM_KEY, JSON.stringify({ version: SLEEP_CUSTOM_VERSION, parameters })); } catch { /* Optional storage. */ }
+  try {
+    window.localStorage.setItem(
+      SLEEP_CUSTOM_KEY,
+      JSON.stringify({ version: SLEEP_CUSTOM_VERSION, parameters }),
+    );
+  } catch {
+    /* Optional storage. */
+  }
   return true;
 }
-export function resetSleepCustom() { setSleepCustom({ ...DEFAULT_SLEEP_CUSTOM }); }
+export function resetSleepCustom() {
+  setSleepCustom({ ...DEFAULT_SLEEP_CUSTOM });
+}
 function sleepAudio() {
-  return gAudio.__anyunSleepAudio ??= new SleepAudio(ensureAudio());
+  return (gAudio.__anyunSleepAudio ??= new SleepAudio(ensureAudio()));
 }
 
 /** Public for deterministic clock tests and foreground recovery. */
@@ -1236,17 +1612,33 @@ export function syncSleep(now = Date.now(), reschedule = true) {
   if (usesNativeAudio()) {
     if (sleep.until != null && sleep.started != null) {
       sleep.remaining = Math.max(0, Math.ceil((sleep.until - now) / 1000));
-      sleep.progress = Math.max(0, Math.min(1, (now - sleep.started) / (sleep.until - sleep.started)));
+      sleep.progress = Math.max(
+        0,
+        Math.min(1, (now - sleep.started) / (sleep.until - sleep.started)),
+      );
     }
     return;
   }
   if (sleep.until == null || sleep.started == null) return;
-  sleep.progress = Math.max(0, Math.min(1, (now - sleep.started) / (sleep.until - sleep.started)));
+  sleep.progress = Math.max(
+    0,
+    Math.min(1, (now - sleep.started) / (sleep.until - sleep.started)),
+  );
   sleep.remaining = Math.max(0, Math.ceil((sleep.until - now) / 1000));
-  if (now >= sleep.until) { stopForSleep(); return; }
-  if (sleep.mode !== 'off') {
+  if (now >= sleep.until) {
+    stopForSleep();
+    return;
+  }
+  if (sleep.mode !== "off") {
     sleepAudio().tick(sleep.mode, sleep.progress, sleep.activeCustom);
-    if (reschedule) sleepAudio().schedule(sleep.mode, sleep.started, sleep.until, now, sleep.activeCustom);
+    if (reschedule)
+      sleepAudio().schedule(
+        sleep.mode,
+        sleep.started,
+        sleep.until,
+        now,
+        sleep.activeCustom,
+      );
   }
 }
 gAudio.__anyunSyncSleep = () => syncSleep();
@@ -1263,9 +1655,17 @@ function clearSleepTimer() {
 
 /** Click handler calls prepare before yielding, preserving the audio user gesture. */
 export function startSleep(minutes: number | null, afterTrack = false) {
-  if (!afterTrack && (minutes == null || !Number.isFinite(minutes) || minutes <= 0 || minutes > 600)) return;
-  if (!afterTrack && sleep.preset === 'custom' && !canStartCustomSleep()) {
-    sleep.notice = '当前 App 壳尚未确认支持自定义睡眠曲线，请更新原生 App；原有预设仍可使用。';
+  if (
+    !afterTrack &&
+    (minutes == null ||
+      !Number.isFinite(minutes) ||
+      minutes <= 0 ||
+      minutes > 600)
+  )
+    return;
+  if (!afterTrack && sleep.preset === "custom" && !canStartCustomSleep()) {
+    sleep.notice =
+      "当前 App 壳尚未确认支持自定义睡眠曲线，请更新原生 App；原有预设仍可使用。";
     return; // Preserve any existing timer; never silently substitute gentle.
   }
   cancelSleep();
@@ -1284,13 +1684,15 @@ export function startSleep(minutes: number | null, afterTrack = false) {
   sleep.until = sleep.started + sleep.plannedSeconds * 1000;
   sleep.remaining = sleep.plannedSeconds;
   const run = sleepRun;
-  if (!usesNativeAudio() && sleep.mode !== 'off') {
-    sleep.notice = '正在启用渐弱音频引擎…';
-    void sleepAudio().prepare().then((notice) => {
-      if (sleepRun !== run || sleep.until == null) return;
-      sleep.notice = notice;
-      syncSleep();
-    });
+  if (!usesNativeAudio() && sleep.mode !== "off") {
+    sleep.notice = "正在启用渐弱音频引擎…";
+    void sleepAudio()
+      .prepare()
+      .then((notice) => {
+        if (sleepRun !== run || sleep.until == null) return;
+        sleep.notice = notice;
+        syncSleep();
+      });
   }
   syncNativeSleep();
   sleepTimer = setInterval(() => syncSleep(Date.now(), false), 100);
@@ -1318,7 +1720,10 @@ export function seekSleepProgress(progress: number) {
   const duration = sleep.plannedSeconds * 1000;
   if (!(duration > 0)) return;
   // 拖动最多只能到剩 1 分钟：手一滑不应该直接把整晚的音乐停掉。
-  const t = Math.max(0, Math.min(sleepSeekLimit(sleep.plannedSeconds), progress));
+  const t = Math.max(
+    0,
+    Math.min(sleepSeekLimit(sleep.plannedSeconds), progress),
+  );
   const now = Date.now();
   sleep.started = now - t * duration;
   sleep.until = sleep.started + duration;
@@ -1352,10 +1757,14 @@ function stopForSleep() {
   sleep.remaining = 0;
   sleep.plannedSeconds = 0;
   sleep.fired = true;
-  setMediaPlaybackState('paused');
+  setMediaPlaybackState("paused");
 }
 
-if (import.meta.hot) import.meta.hot.dispose(() => { nativeAudio?.dispose(); if (!usesNativeAudio()) cancelSleep(); });
+if (import.meta.hot)
+  import.meta.hot.dispose(() => {
+    nativeAudio?.dispose();
+    if (!usesNativeAudio()) cancelSleep();
+  });
 
 /** 曲目自然结束时调用：睡眠定时（播完即停）优先于自动下一首 */
 export function onTrackEnded() {
@@ -1367,7 +1776,7 @@ export function onTrackEnded() {
     stopForSleep();
     return;
   }
-  if (player.mode === 'repeat-one' && player.track) {
+  if (player.mode === "repeat-one" && player.track) {
     // 自然播完的单曲循环：回到开头重播（手动上/下一首不受影响）
     if (usesNativeAudio()) return; // 原生侧按 repeatOne 标志自行重播
     const a = getAudio();

@@ -4,7 +4,7 @@
  * 业务口径：Asia/Shanghai 日界；域始终渲染到今天为止，域内无数据日保留为空列，
  * 既不跳过也不补假数据。历史/月块加载逻辑不在此模块内。
  */
-import { shDayStart } from './playlist-core';
+import { shDayStart } from "./playlist-core";
 
 export const DAY_SECONDS = 86400;
 
@@ -24,10 +24,15 @@ export function heatDomainDays(
   activeDays: number[],
   { today, end = null }: { today: number; end?: number | null },
 ): number[] {
-  const days = [...new Set(activeDays.filter((day) => Number.isFinite(day)))].sort((a, b) => b - a);
+  const days = [
+    ...new Set(activeDays.filter((day) => Number.isFinite(day))),
+  ].sort((a, b) => b - a);
   if (!days.length) return [];
   const todayDay = shDayStart(today);
-  const requestedEnd = end == null || !Number.isFinite(end) ? todayDay : Math.min(shDayStart(end), todayDay);
+  const requestedEnd =
+    end == null || !Number.isFinite(end)
+      ? todayDay
+      : Math.min(shDayStart(end), todayDay);
   const stop = Math.max(requestedEnd, days[0]);
   const oldest = days[days.length - 1];
   const out: number[] = [];

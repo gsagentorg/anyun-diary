@@ -10,11 +10,12 @@ import {
   type LocalQueueState,
   type ProgressPayload,
   type QueuePayload,
-} from './slotsync-model';
+} from "./slotsync-model";
 
-export type CloudSyncPhase = 'idle' | 'loading' | 'ready' | 'syncing' | 'error';
-export type CloudSyncAuth = 'anonymous' | 'expired' | 'authenticated';
-export type LocalSyncEventKind = 'queue' | 'progress' | 'progress-now' | 'flush';
+export type CloudSyncPhase = "idle" | "loading" | "ready" | "syncing" | "error";
+export type CloudSyncAuth = "anonymous" | "expired" | "authenticated";
+export type LocalSyncEventKind =
+  "queue" | "progress" | "progress-now" | "flush";
 
 export interface CloudSyncStatus {
   phase: CloudSyncPhase;
@@ -34,7 +35,10 @@ export interface SlotSyncEventSource {
   };
   get(sid: string): Promise<Uint8Array | null>;
   put(sid: string, value: string | Uint8Array): Promise<void>;
-  subscribe(sid: string, listener: (value: Uint8Array | null) => void): () => void;
+  subscribe(
+    sid: string,
+    listener: (value: Uint8Array | null) => void,
+  ): () => void;
   on(event: string, listener: (payload?: unknown) => void): () => void;
 }
 
@@ -64,17 +68,25 @@ const DEFAULT_HEARTBEAT_MS = 30_000;
 const DEFAULT_WRITER_WINDOW_MS = 60_000;
 
 function errorText(error: unknown, fallback: string): string {
-  if (error && typeof error === 'object') {
-    const value = error as { message?: unknown; status?: unknown; code?: unknown };
-    const message = typeof value.message === 'string' && value.message ? value.message : fallback;
-    if (typeof value.status === 'number' && value.status > 0) return message + ' (HTTP ' + value.status + ')';
+  if (error && typeof error === "object") {
+    const value = error as {
+      message?: unknown;
+      status?: unknown;
+      code?: unknown;
+    };
+    const message =
+      typeof value.message === "string" && value.message
+        ? value.message
+        : fallback;
+    if (typeof value.status === "number" && value.status > 0)
+      return message + " (HTTP " + value.status + ")";
     return message;
   }
   return fallback;
 }
 
 function isRateLimitedOrQuota(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
+  if (!error || typeof error !== "object") return false;
   const status = (error as { status?: unknown }).status;
   return status === 413 || status === 429 || status === 507;
 }
@@ -100,10 +112,10 @@ export class CloudSyncEngine {
   private remoteProgress: ProgressPayload | null = null;
   private lastAppliedRemoteQueueUpdatedAt = 0;
   private status: CloudSyncStatus = {
-    phase: 'idle',
-    auth: 'anonymous',
-    error: '',
-    notice: '',
+    phase: "idle",
+    auth: "anonymous",
+    error: "",
+    notice: "",
     lastSyncedAt: null,
     pending: false,
     hasRemoteQueue: false,
@@ -129,7 +141,11 @@ export class CloudSyncEngine {
 
   private authStatus(): CloudSyncAuth {
     const raw = this.options.client.auth.status;
-    return raw === 'authenticated' ? 'authenticated' : raw === 'expired' ? 'expired' : 'anonymous';
+    return raw === "authenticated"
+      ? "authenticated"
+      : raw === "expired"
+        ? "expired"
+        : "anonymous";
   }
 
   private emit(patch: Partial<CloudSyncStatus>): void {
@@ -143,16 +159,20 @@ export class CloudSyncEngine {
     this.options.onChange?.(this.status);
   }
 
-  private setError(message: string, notice = ''): void {
-    this.emit({ phase: 'error', error: message, notice });
+  private setError(message: string, notice = ""): void {
+    this.emit({ phase: "error", error: message, notice });
   }
 
   private clearError(): void {
-    if (this.status.error || this.status.notice) this.emit({ error: '', notice: '' });
+    if (this.status.error || this.status.notice)
+      this.emit({ error: "", notice: "" });
   }
 
   private persistDirty(): void {
-    this.options.saveDirty?.({ queue: this.queueDirty, progress: this.progressDirty });
+    this.options.saveDirty?.({
+      queue: this.queueDirty,
+      progress: this.progressDirty,
+    });
     this.emit({});
   }
 
@@ -166,42 +186,55 @@ export class CloudSyncEngine {
 
   private isWriterActive(now = this.now()): boolean {
     if (this.isLocallyPlaying()) return true;
-    return this.lastActivityAt > 0 && now - this.lastActivityAt < (this.options.writerWindowMs ?? DEFAULT_WRITER_WINDOW_MS);
+    return (
+      this.lastActivityAt > 0 &&
+      now - this.lastActivityAt <
+        (this.options.writerWindowMs ?? DEFAULT_WRITER_WINDOW_MS)
+    );
   }
 
   private attachEvents(): void {
     const listen = (event: string, handler: (payload?: unknown) => void) => {
       try {
         const off = this.options.client.on(event, handler);
-        if (typeof off === 'function') this.unsubscribers.push(off);
+        if (typeof off === "function") this.unsubscribers.push(off);
       } catch {
         // Older clients may not expose a particular event; ignore.
       }
     };
-    listen('online', () => {
-      if (!this.started || this.authStatus() !== 'authenticated') return;
+    listen("online", () => {
+      if (!this.started || this.authStatus() !== "authenticated") return;
       if (this.isWriterActive() && (this.queueDirty || this.progressDirty)) {
         this.scheduleFlush(0);
       }
       this.clearError();
     });
-    listen('offline', () => {
-      if (this.started) this.emit({ notice: '当前离线，稍后会自动重试同步' });
+    listen("offline", () => {
+      if (this.started) this.emit({ notice: "当前离线，稍后会自动重试同步" });
     });
-    listen('auth-expired', () => {
+    listen("auth-expired", () => {
       if (this.started) {
         this.teardownSubscriptions();
         this.stopTimers();
         this.started = false;
         this.starting = false;
-        this.emit({ phase: 'idle', auth: this.authStatus(), error: '登录已过期，请重新登录以继续同步' });
+        this.emit({
+          phase: "idle",
+          auth: this.authStatus(),
+          error: "登录已过期，请重新登录以继续同步",
+        });
       }
     });
-    listen('cid-deleted', () => {
-      if (this.started) this.emit({ error: '云端同步空间已被删除，请重新登录授权', notice: '' });
+    listen("cid-deleted", () => {
+      if (this.started)
+        this.emit({
+          error: "云端同步空间已被删除，请重新登录授权",
+          notice: "",
+        });
     });
-    listen('scope-denied', () => {
-      if (this.started) this.emit({ error: '当前登录未获得同步权限，请重新授权', notice: '' });
+    listen("scope-denied", () => {
+      if (this.started)
+        this.emit({ error: "当前登录未获得同步权限，请重新授权", notice: "" });
     });
   }
 
@@ -217,22 +250,26 @@ export class CloudSyncEngine {
 
   private subscribe(): void {
     this.unsubscribers.push(
-      this.options.client.subscribe(QUEUE_SLOT, (bytes) => this.handleRemoteQueue(bytes)),
+      this.options.client.subscribe(QUEUE_SLOT, (bytes) =>
+        this.handleRemoteQueue(bytes),
+      ),
     );
     this.unsubscribers.push(
-      this.options.client.subscribe(PROGRESS_SLOT, (bytes) => this.handleRemoteProgress(bytes)),
+      this.options.client.subscribe(PROGRESS_SLOT, (bytes) =>
+        this.handleRemoteProgress(bytes),
+      ),
     );
   }
 
   /** Begin reading cloud state, then follow both slots. Safe to call again after login. */
   async start(): Promise<void> {
-    if (this.started || this.authStatus() !== 'authenticated') return;
+    if (this.started || this.authStatus() !== "authenticated") return;
     this.started = true;
     this.starting = true;
     this.lastAppliedRemoteQueueUpdatedAt = 0;
     this.remoteQueue = null;
     this.remoteProgress = null;
-    this.emit({ phase: 'loading', error: '', notice: '' });
+    this.emit({ phase: "loading", error: "", notice: "" });
     this.attachEvents();
     // Subscribe before reading so a background refresh can never update the SDK
     // cache silently between get() and subscribing (stale-while-revalidate race).
@@ -246,7 +283,7 @@ export class CloudSyncEngine {
         this.options.client.get(PROGRESS_SLOT),
       ]);
     } catch (error) {
-      this.setError(errorText(error, '读取云端状态失败'));
+      this.setError(errorText(error, "读取云端状态失败"));
     }
 
     if (!this.started) {
@@ -259,9 +296,12 @@ export class CloudSyncEngine {
     const deliveredQueue = this.remoteQueue;
     const deliveredProgress = this.remoteProgress;
     const remoteQueue = deliveredQueue ?? parseQueuePayload(queueBytes);
-    const remoteProgress = deliveredProgress ?? parseProgressPayload(progressBytes);
-    if (!deliveredQueue && queueBytes && !remoteQueue) this.emit({ notice: '云端队列状态无法解析，已忽略' });
-    if (!deliveredProgress && progressBytes && !remoteProgress) this.emit({ notice: '云端进度状态无法解析，已忽略' });
+    const remoteProgress =
+      deliveredProgress ?? parseProgressPayload(progressBytes);
+    if (!deliveredQueue && queueBytes && !remoteQueue)
+      this.emit({ notice: "云端队列状态无法解析，已忽略" });
+    if (!deliveredProgress && progressBytes && !remoteProgress)
+      this.emit({ notice: "云端进度状态无法解析，已忽略" });
     this.remoteQueue = remoteQueue;
     this.remoteProgress = remoteProgress;
     this.starting = false;
@@ -271,7 +311,9 @@ export class CloudSyncEngine {
       const local = this.options.getQueue();
       const localUpdatedAt = this.options.getLocalUpdatedAt?.() ?? 0;
       const localDirty = this.queueDirty || this.progressDirty;
-      const localWins = localDirty || (local.playlist.length > 0 && localUpdatedAt > remoteQueue.updatedAt);
+      const localWins =
+        localDirty ||
+        (local.playlist.length > 0 && localUpdatedAt > remoteQueue.updatedAt);
       if (localWins) {
         this.lastActivityAt = this.now();
         this.queueDirty = true;
@@ -292,7 +334,7 @@ export class CloudSyncEngine {
 
     if (!this.started) return;
     this.startTimers();
-    this.emit({ phase: 'ready' });
+    this.emit({ phase: "ready" });
   }
 
   private startTimers(): void {
@@ -321,19 +363,23 @@ export class CloudSyncEngine {
     this.teardownSubscriptions();
     this.remoteQueue = null;
     this.remoteProgress = null;
-    this.emit({ phase: 'idle' });
+    this.emit({ phase: "idle" });
   }
 
   private progressForQueue(queue: QueuePayload): ProgressPayload | null {
     const progress = this.remoteProgress;
     if (!progress) return null;
     if (progress.queueUpdatedAt !== queue.updatedAt) return null;
-    const currentId = queue.cur >= 0 ? queue.queue[queue.cur]?.id ?? null : null;
+    const currentId =
+      queue.cur >= 0 ? (queue.queue[queue.cur]?.id ?? null) : null;
     if (progress.id !== currentId) return null;
     return progress;
   }
 
-  private applyRemoteQueue(queue: QueuePayload, progress: ProgressPayload | null): void {
+  private applyRemoteQueue(
+    queue: QueuePayload,
+    progress: ProgressPayload | null,
+  ): void {
     this.applying = true;
     try {
       this.options.applyQueue(queue, progress);
@@ -345,7 +391,7 @@ export class CloudSyncEngine {
       this.persistDirty();
       this.clearError();
     } catch (error) {
-      this.setError(errorText(error, '应用云端状态失败'));
+      this.setError(errorText(error, "应用云端状态失败"));
     } finally {
       this.applying = false;
     }
@@ -358,7 +404,7 @@ export class CloudSyncEngine {
       this.lastActivityAt = 0;
       this.clearError();
     } catch (error) {
-      this.setError(errorText(error, '应用云端播放进度失败'));
+      this.setError(errorText(error, "应用云端播放进度失败"));
     } finally {
       this.applying = false;
     }
@@ -368,17 +414,20 @@ export class CloudSyncEngine {
     if (!this.started) return;
     const payload = parseQueuePayload(bytes);
     if (!payload) {
-      if (bytes) this.emit({ notice: '云端队列状态无法解析' });
+      if (bytes) this.emit({ notice: "云端队列状态无法解析" });
       return;
     }
     this.remoteQueue = payload;
     if (this.starting) return;
     if (payload.writer === this.options.deviceId) {
-      this.lastQueueUpdatedAt = Math.max(this.lastQueueUpdatedAt, payload.updatedAt);
+      this.lastQueueUpdatedAt = Math.max(
+        this.lastQueueUpdatedAt,
+        payload.updatedAt,
+      );
       return;
     }
     if (this.isWriterActive() || this.queueDirty) {
-      this.emit({ notice: '其他设备已更新播放状态，可点「从云端恢复」应用' });
+      this.emit({ notice: "其他设备已更新播放状态，可点「从云端恢复」应用" });
       return;
     }
     if (payload.updatedAt === this.lastAppliedRemoteQueueUpdatedAt) return;
@@ -389,7 +438,7 @@ export class CloudSyncEngine {
     if (!this.started) return;
     const payload = parseProgressPayload(bytes);
     if (!payload) {
-      if (bytes) this.emit({ notice: '云端播放进度无法解析' });
+      if (bytes) this.emit({ notice: "云端播放进度无法解析" });
       return;
     }
     this.remoteProgress = payload;
@@ -399,22 +448,24 @@ export class CloudSyncEngine {
     const queue = this.remoteQueue;
     if (!queue || payload.queueUpdatedAt !== queue.updatedAt) return;
     const local = this.options.getQueue();
-    const currentId = local.pos >= 0 ? local.playlist[local.pos]?.audio.id ?? null : null;
+    const currentId =
+      local.pos >= 0 ? (local.playlist[local.pos]?.audio.id ?? null) : null;
     if (payload.id !== currentId) return;
     this.applyRemoteProgress(payload);
   }
 
   /** Called from player hooks. Mirrors local mutations into the cloud state. */
   handleLocalEvent(kind: LocalSyncEventKind): void {
-    if (!this.started || this.applying || this.authStatus() !== 'authenticated') return;
-    if (kind === 'flush') {
+    if (!this.started || this.applying || this.authStatus() !== "authenticated")
+      return;
+    if (kind === "flush") {
       // Flushing must not make a read-only device look like an active writer.
       void this.flushNow({ force: false });
       return;
     }
     const now = this.now();
     this.lastActivityAt = now;
-    if (kind === 'queue') {
+    if (kind === "queue") {
       this.queueDirty = true;
       this.queueRevision += 1;
       this.progressDirty = true;
@@ -423,11 +474,13 @@ export class CloudSyncEngine {
       this.scheduleFlush(this.options.debounceMs ?? DEFAULT_DEBOUNCE_MS);
       return;
     }
-    if (kind === 'progress-now') {
+    if (kind === "progress-now") {
       this.progressDirty = true;
       this.progressRevision += 1;
       this.persistDirty();
-      this.scheduleFlush(this.options.progressDebounceMs ?? DEFAULT_PROGRESS_DEBOUNCE_MS);
+      this.scheduleFlush(
+        this.options.progressDebounceMs ?? DEFAULT_PROGRESS_DEBOUNCE_MS,
+      );
       return;
     }
     const heartbeat = this.options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
@@ -440,7 +493,8 @@ export class CloudSyncEngine {
 
   /** 5s timer entry point: emits a heartbeat while this device is actually playing. */
   tick(): void {
-    if (!this.started || this.applying || this.authStatus() !== 'authenticated') return;
+    if (!this.started || this.applying || this.authStatus() !== "authenticated")
+      return;
     if (!this.isWriterActive()) return;
     if (!this.isLocallyPlaying()) return;
     const heartbeat = this.options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
@@ -456,24 +510,34 @@ export class CloudSyncEngine {
   private scheduleFlush(delayMs: number): void {
     if (!this.started || this.options.autoFlush === false) return;
     if (this.debounceTimer !== null) clearTimeout(this.debounceTimer);
-    this.debounceTimer = setTimeout(() => {
-      this.debounceTimer = null;
-      void this.flushNow({ force: false });
-    }, Math.max(0, delayMs));
+    this.debounceTimer = setTimeout(
+      () => {
+        this.debounceTimer = null;
+        void this.flushNow({ force: false });
+      },
+      Math.max(0, delayMs),
+    );
   }
 
   private async doFlush(force: boolean): Promise<void> {
-    if (!this.started || this.authStatus() !== 'authenticated') return;
+    if (!this.started || this.authStatus() !== "authenticated") return;
     const now = this.now();
     if (!force && !this.isWriterActive(now)) return;
     try {
-      this.emit({ phase: 'syncing', error: '' });
+      this.emit({ phase: "syncing", error: "" });
       let queueUpdatedAt = this.lastQueueUpdatedAt;
       const localQueue = this.options.getQueue();
       const queueChanged = this.queueDirty || force;
-      const needInitialQueue = this.lastQueueUpdatedAt === 0 && localQueue.playlist.length > 0;
+      const needInitialQueue =
+        this.lastQueueUpdatedAt === 0 && localQueue.playlist.length > 0;
       let wroteQueue = false;
-      if (queueChanged || needInitialQueue || (this.progressDirty && this.lastQueueUpdatedAt === 0 && localQueue.playlist.length > 0)) {
+      if (
+        queueChanged ||
+        needInitialQueue ||
+        (this.progressDirty &&
+          this.lastQueueUpdatedAt === 0 &&
+          localQueue.playlist.length > 0)
+      ) {
         const rev = this.queueRevision;
         const payload = buildQueuePayload(
           localQueue,
@@ -504,11 +568,16 @@ export class CloudSyncEngine {
           this.persistDirty();
         }
       }
-      this.emit({ phase: 'ready', lastSyncedAt: this.now(), error: '', notice: '' });
+      this.emit({
+        phase: "ready",
+        lastSyncedAt: this.now(),
+        error: "",
+        notice: "",
+      });
     } catch (error) {
       const message = isRateLimitedOrQuota(error)
-        ? errorText(error, '云端同步被限流或超出配额，稍后重试')
-        : errorText(error, '同步写入失败');
+        ? errorText(error, "云端同步被限流或超出配额，稍后重试")
+        : errorText(error, "同步写入失败");
       this.setError(message);
     }
   }
@@ -519,14 +588,17 @@ export class CloudSyncEngine {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
     }
-    const run = this.flushChain.then(() => this.doFlush(force), () => this.doFlush(force));
+    const run = this.flushChain.then(
+      () => this.doFlush(force),
+      () => this.doFlush(force),
+    );
     this.flushChain = run.catch(() => {});
     return run;
   }
 
   /** Explicit user action: upload current local state even if this device has been idle. */
   async pushNow(): Promise<void> {
-    if (!this.started || this.authStatus() !== 'authenticated') return;
+    if (!this.started || this.authStatus() !== "authenticated") return;
     this.lastActivityAt = this.now();
     this.queueDirty = true;
     this.progressDirty = true;
@@ -538,8 +610,8 @@ export class CloudSyncEngine {
 
   /** Explicit user action: read the latest cloud state and apply it paused. */
   async restoreNow(): Promise<void> {
-    if (!this.started || this.authStatus() !== 'authenticated') return;
-    this.emit({ phase: 'loading', error: '', notice: '' });
+    if (!this.started || this.authStatus() !== "authenticated") return;
+    this.emit({ phase: "loading", error: "", notice: "" });
     try {
       const [queueBytes, progressBytes] = await Promise.all([
         this.options.client.get(QUEUE_SLOT),
@@ -548,7 +620,7 @@ export class CloudSyncEngine {
       const queue = parseQueuePayload(queueBytes);
       const progress = parseProgressPayload(progressBytes);
       if (!queue) {
-        this.emit({ phase: 'ready', notice: '云端还没有可恢复的播放状态' });
+        this.emit({ phase: "ready", notice: "云端还没有可恢复的播放状态" });
         return;
       }
       this.remoteQueue = queue;
@@ -563,12 +635,16 @@ export class CloudSyncEngine {
         this.queueDirty = false;
         this.progressDirty = false;
         this.persistDirty();
-        this.emit({ phase: 'ready', notice: '已从云端恢复（保持暂停）', error: '' });
+        this.emit({
+          phase: "ready",
+          notice: "已从云端恢复（保持暂停）",
+          error: "",
+        });
       } finally {
         this.applying = false;
       }
     } catch (error) {
-      this.setError(errorText(error, '从云端恢复失败'));
+      this.setError(errorText(error, "从云端恢复失败"));
     }
   }
 }

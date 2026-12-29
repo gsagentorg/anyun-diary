@@ -51,9 +51,12 @@ export interface LyricsFollow {
   destroy(): void;
 }
 
-export function createLyricsFollow(opts: LyricsFollowOptions = {}): LyricsFollow {
+export function createLyricsFollow(
+  opts: LyricsFollowOptions = {},
+): LyricsFollow {
   const now = opts.now ?? (() => Date.now());
-  const schedule = opts.schedule ?? ((cb, ms) => setTimeout(cb, ms) as unknown as number);
+  const schedule =
+    opts.schedule ?? ((cb, ms) => setTimeout(cb, ms) as unknown as number);
   const cancel = opts.cancel ?? ((h) => clearTimeout(h));
   const resumeDelay = opts.resumeDelay ?? RESUME_MS;
   const sustainedDelay = opts.sustainedDelay ?? SUSTAINED_MS;
@@ -66,7 +69,12 @@ export function createLyricsFollow(opts: LyricsFollowOptions = {}): LyricsFollow
   let timer: number | null = null;
 
   function snapshot(): LyricsFollowSnapshot {
-    return { following, persistent, gestureActive, autoCenter: following && !gestureActive };
+    return {
+      following,
+      persistent,
+      gestureActive,
+      autoCenter: following && !gestureActive,
+    };
   }
 
   function emit() {
@@ -87,7 +95,11 @@ export function createLyricsFollow(opts: LyricsFollowOptions = {}): LyricsFollow
 
   /** 达到持续阈值即锁定持久手动模式（幂等） */
   function markSustained(at: number): boolean {
-    if (!persistent && manualSince !== null && at - manualSince >= sustainedDelay) {
+    if (
+      !persistent &&
+      manualSince !== null &&
+      at - manualSince >= sustainedDelay
+    ) {
       persistent = true;
       clearTimer();
     }

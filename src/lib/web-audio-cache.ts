@@ -16,7 +16,7 @@
  * 本文件刻意保持零依赖（不 import svelte / $app / capacitor），可被 node 直跑测试加载。
  */
 
-export const WEB_AUDIO_CACHE_NAME = 'anyun-web-audio-v1';
+export const WEB_AUDIO_CACHE_NAME = "anyun-web-audio-v1";
 /** 与 App 的 DEFAULT_CACHE_POLICY.maxBytes 一致（512MB）。 */
 export const DEFAULT_WEB_AUDIO_MAX_BYTES = 536_870_912;
 export const WEB_AUDIO_MIN_BYTES = 1_048_576;
@@ -25,10 +25,10 @@ export const WEB_AUDIO_MAX_LIMIT = 4_294_967_296;
 export const WEB_AUDIO_MAX_ENTRY_BYTES = 104_857_600;
 export const WEB_AUDIO_MAX_PARALLEL_DOWNLOADS = 2;
 
-const LIMIT_STORAGE_KEY = 'anyun-web-audio-limit-v1';
-const LRU_STORAGE_KEY = 'anyun-web-audio-lru-v1';
-const SIZE_HEADER = 'x-anyun-bytes';
-const STORED_HEADER = 'x-anyun-stored-at';
+const LIMIT_STORAGE_KEY = "anyun-web-audio-limit-v1";
+const LRU_STORAGE_KEY = "anyun-web-audio-lru-v1";
+const SIZE_HEADER = "x-anyun-bytes";
+const STORED_HEADER = "x-anyun-stored-at";
 const HEADER_TIMEOUT_MS = 15_000;
 const TOTAL_TIMEOUT_MS = 180_000;
 /** release 后延迟 revoke：给正在/即将用该 URL 的元素留极短安全窗，切曲释放仍是秒级回收。 */
@@ -36,7 +36,12 @@ const BLOB_GRACE_MS = 1_500;
 const SAME_ORIGIN_PATH = /^\/api\/audio\/[a-f0-9]{64}\.opus$/;
 const CROSS_AUDIO_PATH = /\.(?:opus|ogg|oga|mp3|m4a|aac|wav|weba|flac)$/i;
 const CACHEABLE_CT = /^(?:audio|video)\//i;
-const CACHEABLE_CT_EXACT = new Set(['application/ogg', 'application/octet-stream', 'application/mp4', 'application/x-wav']);
+const CACHEABLE_CT_EXACT = new Set([
+  "application/ogg",
+  "application/octet-stream",
+  "application/mp4",
+  "application/x-wav",
+]);
 const NOOP = () => {};
 
 export interface WebCacheStats {
@@ -66,10 +71,10 @@ export interface WebAudioPrepared {
 }
 
 export type WebCacheEvent =
-  | { type: 'cached'; stableUrl: string; bytes: number }
-  | { type: 'failed'; stableUrl: string; reason: string }
-  | { type: 'evicted'; stableUrl: string; bytes: number }
-  | { type: 'cleared'; stableUrl?: undefined };
+  | { type: "cached"; stableUrl: string; bytes: number }
+  | { type: "failed"; stableUrl: string; reason: string }
+  | { type: "evicted"; stableUrl: string; bytes: number }
+  | { type: "cleared"; stableUrl?: undefined };
 
 export interface PrepareOptions {
   /** 中止后台缓存下载（不影响本次播放地址的返回）。 */
@@ -119,7 +124,9 @@ let clearToken = 0;
 let memoryLimit: number | null = null;
 let writes: Promise<unknown> = Promise.resolve();
 function serializeWrite<T>(task: () => Promise<T>): Promise<T> {
-  const next = writes.then(task); writes = next.catch(() => {}); return next;
+  const next = writes.then(task);
+  writes = next.catch(() => {});
+  return next;
 }
 let activeDownloads = 0;
 const slotWaiters: Array<() => void> = [];
@@ -139,7 +146,7 @@ function emit(event: WebCacheEvent) {
 function store(): Storage | undefined {
   try {
     const s = (globalThis as { localStorage?: Storage }).localStorage;
-    return s && typeof s.getItem === 'function' ? s : undefined;
+    return s && typeof s.getItem === "function" ? s : undefined;
   } catch {
     return undefined; // 隐私模式等：localStorage 访问即抛
   }
@@ -147,7 +154,8 @@ function store(): Storage | undefined {
 
 function cacheStorage(): CacheStorageLike | null {
   const c = (globalThis as unknown as { caches?: CacheStorageLike }).caches;
-  if (!c || typeof c.open !== 'function' || typeof c.delete !== 'function') return null;
+  if (!c || typeof c.open !== "function" || typeof c.delete !== "function")
+    return null;
   return c;
 }
 
@@ -155,10 +163,10 @@ function cacheStorage(): CacheStorageLike | null {
 export function webCacheAvailable(): boolean {
   return (
     cacheStorage() !== null &&
-    typeof (globalThis as { fetch?: unknown }).fetch === 'function' &&
-    typeof Blob !== 'undefined' &&
-    typeof URL !== 'undefined' &&
-    typeof URL.createObjectURL === 'function'
+    typeof (globalThis as { fetch?: unknown }).fetch === "function" &&
+    typeof Blob !== "undefined" &&
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function"
   );
 }
 
@@ -177,7 +185,8 @@ function locationOrigin(base?: string): string | null {
   }
   if (injectedOrigin) return injectedOrigin;
   try {
-    const href = (globalThis as { location?: { href?: string } }).location?.href;
+    const href = (globalThis as { location?: { href?: string } }).location
+      ?.href;
     return href ? new URL(href).origin : null;
   } catch {
     return null;
@@ -189,8 +198,11 @@ function locationOrigin(base?: string): string | null {
  * 同源只接受严格的 /api/audio/<64hex>.opus；跨域只接受路径带音频扩展名的绝对 URL。
  * 不合规返回 null（调用方一律在线降级）。
  */
-export function normalizeWebCacheKey(raw: string, base?: string): string | null {
-  if (typeof raw !== 'string' || !raw) return null;
+export function normalizeWebCacheKey(
+  raw: string,
+  base?: string,
+): string | null {
+  if (typeof raw !== "string" || !raw) return null;
   const origin = locationOrigin(base);
   let url: URL;
   try {
@@ -198,24 +210,34 @@ export function normalizeWebCacheKey(raw: string, base?: string): string | null 
   } catch {
     return null; // 相对地址且无可用基准 → 拒绝（降级，不抛）
   }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
   if (url.username || url.password) return null;
-  url.search = '';
-  url.hash = '';
+  url.search = "";
+  url.hash = "";
   const sameOrigin = origin !== null && url.origin === origin;
-  if (sameOrigin ? !SAME_ORIGIN_PATH.test(url.pathname) : !CROSS_AUDIO_PATH.test(url.pathname)) return null;
+  if (
+    sameOrigin
+      ? !SAME_ORIGIN_PATH.test(url.pathname)
+      : !CROSS_AUDIO_PATH.test(url.pathname)
+  )
+    return null;
   return url.href;
 }
 
 function maxBytes(): number {
   if (memoryLimit !== null) return memoryLimit;
   const raw = Number(store()?.getItem(LIMIT_STORAGE_KEY));
-  return clampLimit(Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_WEB_AUDIO_MAX_BYTES);
+  return clampLimit(
+    Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_WEB_AUDIO_MAX_BYTES,
+  );
 }
 
 function clampLimit(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return DEFAULT_WEB_AUDIO_MAX_BYTES;
-  return Math.min(WEB_AUDIO_MAX_LIMIT, Math.max(WEB_AUDIO_MIN_BYTES, Math.round(value)));
+  return Math.min(
+    WEB_AUDIO_MAX_LIMIT,
+    Math.max(WEB_AUDIO_MIN_BYTES, Math.round(value)),
+  );
 }
 
 function touch(key: string) {
@@ -245,7 +267,7 @@ function restoreLru() {
     if (!raw) return;
     const parsed = JSON.parse(raw) as Record<string, number>;
     for (const [key, ts] of Object.entries(parsed)) {
-      if (typeof ts === 'number' && Number.isFinite(ts)) access.set(key, ts);
+      if (typeof ts === "number" && Number.isFinite(ts)) access.set(key, ts);
     }
   } catch {
     /* 忽略坏数据 */
@@ -280,8 +302,14 @@ function ensureIndex(): Promise<void> {
         const raw = (paired ? requests[i]?.url : undefined) || response.url;
         const key = raw ? normalizeWebCacheKey(raw) : null;
         if (!key) continue;
-        const declared = Number(response.headers.get(SIZE_HEADER) ?? response.headers.get('content-length'));
-        sizes.set(key, Number.isFinite(declared) && declared > 0 ? declared : 0);
+        const declared = Number(
+          response.headers.get(SIZE_HEADER) ??
+            response.headers.get("content-length"),
+        );
+        sizes.set(
+          key,
+          Number.isFinite(declared) && declared > 0 ? declared : 0,
+        );
         if (!access.has(key)) {
           const stored = Number(response.headers.get(STORED_HEADER));
           access.set(key, Number.isFinite(stored) && stored > 0 ? stored : 1);
@@ -334,7 +362,10 @@ function handleFor(entry: BlobEntry): WebAudioHandle {
 }
 
 /** 同步判断是否确定存在完整缓存条目：只信任 Blob 注册表与已装载索引；冷索引一律 false（调用方照常走在线路径）。 */
-export function hasCachedAudioSync(rawUrl: string, options: PrepareOptions = {}): boolean {
+export function hasCachedAudioSync(
+  rawUrl: string,
+  options: PrepareOptions = {},
+): boolean {
   if (!webCacheAvailable()) return false;
   const key = normalizeWebCacheKey(rawUrl, options.base);
   if (!key) return false;
@@ -351,7 +382,10 @@ export function primeWebAudioCacheIndex(): void {
  * 仅当存在完整缓存条目时返回 Blob URL handle；未命中/不可用一律 null（调用方继续在线播放路径）。
  * 绝不触发下载 —— 下载只能由 prepareWebAudio 或用户明确选择发起。
  */
-export async function acquireCachedAudio(rawUrl: string, options: PrepareOptions = {}): Promise<WebAudioHandle | null> {
+export async function acquireCachedAudio(
+  rawUrl: string,
+  options: PrepareOptions = {},
+): Promise<WebAudioHandle | null> {
   if (!webCacheAvailable()) return null;
   const key = normalizeWebCacheKey(rawUrl, options.base);
   if (!key) return null;
@@ -369,7 +403,8 @@ export async function acquireCachedAudio(rawUrl: string, options: PrepareOptions
   }
   try {
     const response = await cacheMatch(key);
-    const superseded = () => token !== clearToken || (keyVersions.get(key) ?? 0) !== version;
+    const superseded = () =>
+      token !== clearToken || (keyVersions.get(key) ?? 0) !== version;
     if (!response) {
       if (!superseded()) sizes.delete(key);
       return null;
@@ -378,16 +413,25 @@ export async function acquireCachedAudio(rawUrl: string, options: PrepareOptions
     if (superseded()) return null; // 读期间已有更新写入/失效：旧字节绝不覆盖新状态，交给下一次调用
     const concurrent = blobs.get(key);
     if (concurrent && !concurrent.zombie) {
-      if (concurrent.timer) { clearTimeout(concurrent.timer); concurrent.timer = null; }
-      concurrent.refs++; touch(key); return handleFor(concurrent);
+      if (concurrent.timer) {
+        clearTimeout(concurrent.timer);
+        concurrent.timer = null;
+      }
+      concurrent.refs++;
+      touch(key);
+      return handleFor(concurrent);
     }
     if (bytes.byteLength === 0) {
       // 空/坏条目（理论上不该出现）：顺手移除，避免卡住后续
       sizes.delete(key);
-      void openCache().then((cache) => cache.delete(key)).catch(NOOP);
+      void openCache()
+        .then((cache) => cache.delete(key))
+        .catch(NOOP);
       return null;
     }
-    const blob = new Blob([bytes], { type: response.headers.get('content-type') ?? 'audio/ogg' });
+    const blob = new Blob([bytes], {
+      type: response.headers.get("content-type") ?? "audio/ogg",
+    });
     const url = URL.createObjectURL(blob);
     const entry: BlobEntry = { url, key, refs: 1, timer: null, zombie: false };
     blobs.set(key, entry);
@@ -401,7 +445,10 @@ export async function acquireCachedAudio(rawUrl: string, options: PrepareOptions
 }
 
 /** Blob 播放报错等场景：删除该条缓存与内存 handle，让下次走网络。 */
-export async function invalidateCachedAudio(rawUrl: string, options: PrepareOptions = {}): Promise<void> {
+export async function invalidateCachedAudio(
+  rawUrl: string,
+  options: PrepareOptions = {},
+): Promise<void> {
   const key = normalizeWebCacheKey(rawUrl, options.base);
   if (!key) return;
   const entry = blobs.get(key);
@@ -421,23 +468,23 @@ export async function invalidateCachedAudio(rawUrl: string, options: PrepareOpti
 }
 
 async function freeSlot(signal?: AbortSignal): Promise<() => void> {
-  if (signal?.aborted) throw Error('aborted');
+  if (signal?.aborted) throw Error("aborted");
   if (activeDownloads < WEB_AUDIO_MAX_PARALLEL_DOWNLOADS) {
     activeDownloads++;
     return releaseSlot;
   }
   await new Promise<void>((resolve, reject) => {
     const grant = () => {
-      signal?.removeEventListener('abort', abort);
+      signal?.removeEventListener("abort", abort);
       resolve(); // 槽位直接移交，activeDownloads 不重复计数
     };
     const abort = () => {
       const at = slotWaiters.indexOf(grant);
       if (at >= 0) slotWaiters.splice(at, 1);
-      reject(Error('aborted'));
+      reject(Error("aborted"));
     };
     slotWaiters.push(grant);
-    signal?.addEventListener('abort', abort, { once: true });
+    signal?.addEventListener("abort", abort, { once: true });
   });
   return releaseSlot;
 }
@@ -449,7 +496,10 @@ function releaseSlot() {
 }
 
 function isQuotaError(error: unknown): boolean {
-  return (error as DOMException | undefined)?.name === 'QuotaExceededError' || (error as Error | undefined)?.name === 'QuotaExceededError';
+  return (
+    (error as DOMException | undefined)?.name === "QuotaExceededError" ||
+    (error as Error | undefined)?.name === "QuotaExceededError"
+  );
 }
 
 /** 逐出最久未访问的一条（保护本次写入与在途 key）；没有可逐对象时返回 false。 */
@@ -480,28 +530,46 @@ async function evictOne(protectedKey: string): Promise<boolean> {
   } catch {
     /* 忽略 */
   }
-  emit({ type: 'evicted', stableUrl: victim, bytes });
+  emit({ type: "evicted", stableUrl: victim, bytes });
   return true;
 }
 
-function storeEntry(key: string, bytes: Uint8Array, contentType: string, token: number): Promise<boolean> {
+function storeEntry(
+  key: string,
+  bytes: Uint8Array,
+  contentType: string,
+  token: number,
+): Promise<boolean> {
   return serializeWrite(() => storeEntryLocked(key, bytes, contentType, token));
 }
-async function storeEntryLocked(key: string, bytes: Uint8Array, contentType: string, token: number): Promise<boolean> {
+async function storeEntryLocked(
+  key: string,
+  bytes: Uint8Array,
+  contentType: string,
+  token: number,
+): Promise<boolean> {
   const cache = await openCache();
   const build = () =>
     new Response(bytes.slice(), {
       status: 200,
-      headers: { 'content-type': contentType, [SIZE_HEADER]: String(bytes.byteLength), [STORED_HEADER]: String(Date.now()) },
+      headers: {
+        "content-type": contentType,
+        [SIZE_HEADER]: String(bytes.byteLength),
+        [STORED_HEADER]: String(Date.now()),
+      },
     });
   if (sizes.has(key)) sizes.delete(key); // 覆盖写：先卸掉旧尺寸再按新尺寸界内检查
   for (let attempt = 0; attempt < 8; attempt++) {
     if (token !== clearToken) return false; // clear 之后的在途写入一律作废，不复活
     if (bytes.byteLength > maxBytes()) return false;
-    while (totalBytes() + bytes.byteLength > maxBytes()) if (!(await evictOne(key))) return false;
+    while (totalBytes() + bytes.byteLength > maxBytes())
+      if (!(await evictOne(key))) return false;
     try {
       await cache.put(key, build());
-      if (token !== clearToken) { await cache.delete(key); return false; }
+      if (token !== clearToken) {
+        await cache.delete(key);
+        return false;
+      }
       sizes.set(key, bytes.byteLength);
       bumpKeyVersion(key);
       touch(key);
@@ -516,64 +584,106 @@ async function storeEntryLocked(key: string, bytes: Uint8Array, contentType: str
 }
 
 function contentTypeName(response: Response): string | null {
-  const type = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
-  if (!type) return 'application/octet-stream'; // 缺 header：放行由 Content-Length/非空校验兜底（实测 local 后端始终带 audio/ogg）
+  const type = (response.headers.get("content-type") ?? "")
+    .split(";")[0]!
+    .trim()
+    .toLowerCase();
+  if (!type) return "application/octet-stream"; // 缺 header：放行由 Content-Length/非空校验兜底（实测 local 后端始终带 audio/ogg）
   if (CACHEABLE_CT.test(type) || CACHEABLE_CT_EXACT.has(type)) return type;
   return null;
 }
 
 /** 真正下载并入库的一条完整管线；永不 throw、永不 reject。 */
-async function download(key: string, controller: AbortController): Promise<boolean> {
+async function download(
+  key: string,
+  controller: AbortController,
+): Promise<boolean> {
   let release: (() => void) | null = null;
   try {
     release = await freeSlot(controller.signal);
     const token = clearToken;
     const timer = setTimeout(() => controller.abort(), TOTAL_TIMEOUT_MS);
-    let headerTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => controller.abort(), HEADER_TIMEOUT_MS);
+    let headerTimer: ReturnType<typeof setTimeout> | null = setTimeout(
+      () => controller.abort(),
+      HEADER_TIMEOUT_MS,
+    );
     try {
-      const response = await fetch(key, { signal: controller.signal, credentials: 'same-origin', redirect: 'follow' });
+      const response = await fetch(key, {
+        signal: controller.signal,
+        credentials: "same-origin",
+        redirect: "follow",
+      });
       if (headerTimer) {
         clearTimeout(headerTimer);
         headerTimer = null;
       }
       // 只认完整 200；opaque/no-cors 响应与 206（任何非 200）绝不入缓存。
-      if (response.status !== 200 || controller.signal.aborted) throw Error('not-a-full-200');
+      if (response.status !== 200 || controller.signal.aborted)
+        throw Error("not-a-full-200");
       const rtype = response.type as string | undefined;
-      if (rtype === 'opaque' || rtype === 'error') throw Error('opaque-response');
+      if (rtype === "opaque" || rtype === "error")
+        throw Error("opaque-response");
       const contentType = contentTypeName(response);
-      if (!contentType) throw Error('bad-content-type');
-      const declared = Number(response.headers.get('content-length'));
-      if (Number.isFinite(declared) && declared > WEB_AUDIO_MAX_ENTRY_BYTES) throw Error('entry-too-large');
+      if (!contentType) throw Error("bad-content-type");
+      const declared = Number(response.headers.get("content-length"));
+      if (Number.isFinite(declared) && declared > WEB_AUDIO_MAX_ENTRY_BYTES)
+        throw Error("entry-too-large");
       let bytes: Uint8Array;
       try {
         if (response.body?.getReader) {
-          const reader = response.body.getReader(); const chunks: Uint8Array[] = []; let length = 0;
-          try { while (true) {
-            const {value, done} = await reader.read(); if (done) break;
-            length += value.byteLength;
-            if (length > Math.min(WEB_AUDIO_MAX_ENTRY_BYTES, maxBytes()) || controller.signal.aborted) throw Error('entry-too-large-or-aborted');
-            chunks.push(value);
-          } } catch (error) { await reader.cancel().catch(() => {}); throw error; }
-          bytes = new Uint8Array(length); let offset = 0;
-          for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+          const reader = response.body.getReader();
+          const chunks: Uint8Array[] = [];
+          let length = 0;
+          try {
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              length += value.byteLength;
+              if (
+                length > Math.min(WEB_AUDIO_MAX_ENTRY_BYTES, maxBytes()) ||
+                controller.signal.aborted
+              )
+                throw Error("entry-too-large-or-aborted");
+              chunks.push(value);
+            }
+          } catch (error) {
+            await reader.cancel().catch(() => {});
+            throw error;
+          }
+          bytes = new Uint8Array(length);
+          let offset = 0;
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
         } else bytes = new Uint8Array(await response.arrayBuffer());
       } catch {
-        throw Error('body-read-failed');
+        throw Error("body-read-failed");
       }
-      if (bytes.byteLength === 0) throw Error('empty-body');
-      if (Number.isFinite(declared) && declared > 0 && declared !== bytes.byteLength) throw Error('truncated-body');
-      if (bytes.byteLength > WEB_AUDIO_MAX_ENTRY_BYTES) throw Error('entry-too-large');
-      if (token !== clearToken) throw Error('cleared-midflight');
+      if (bytes.byteLength === 0) throw Error("empty-body");
+      if (
+        Number.isFinite(declared) &&
+        declared > 0 &&
+        declared !== bytes.byteLength
+      )
+        throw Error("truncated-body");
+      if (bytes.byteLength > WEB_AUDIO_MAX_ENTRY_BYTES)
+        throw Error("entry-too-large");
+      if (token !== clearToken) throw Error("cleared-midflight");
       const stored = await storeEntry(key, bytes, contentType, token);
-      if (!stored) throw Error('storage-refused');
-      emit({ type: 'cached', stableUrl: key, bytes: bytes.byteLength });
+      if (!stored) throw Error("storage-refused");
+      emit({ type: "cached", stableUrl: key, bytes: bytes.byteLength });
       return true;
     } finally {
       clearTimeout(timer);
       if (headerTimer) clearTimeout(headerTimer);
     }
   } catch (error) {
-    emit({ type: 'failed', stableUrl: key, reason: (error as Error)?.message ?? 'download-failed' });
+    emit({
+      type: "failed",
+      stableUrl: key,
+      reason: (error as Error)?.message ?? "download-failed",
+    });
     return false;
   } finally {
     release?.();
@@ -590,7 +700,7 @@ function startDownload(key: string, options: PrepareOptions): Promise<boolean> {
         inflight.delete(key);
       };
       if (options.signal.aborted) return Promise.resolve(false);
-      options.signal.addEventListener('abort', abortNow, { once: true });
+      options.signal.addEventListener("abort", abortNow, { once: true });
     }
     return existing.promise;
   }
@@ -602,7 +712,9 @@ function startDownload(key: string, options: PrepareOptions): Promise<boolean> {
       inflight.delete(key);
       return Promise.resolve(false);
     }
-    options.signal.addEventListener('abort', () => controller.abort(), { once: true });
+    options.signal.addEventListener("abort", () => controller.abort(), {
+      once: true,
+    });
   }
   record.promise = download(key, controller).finally(() => {
     if (inflight.get(key) === record) inflight.delete(key);
@@ -615,15 +727,34 @@ function startDownload(key: string, options: PrepareOptions): Promise<boolean> {
  * 并在后台开始完整下载，完成时经事件通道宣布可离线。下一次播放/重播即可直接命中。
  * 永不 reject。
  */
-export async function prepareWebAudio(stableUrl: string, options: PrepareOptions = {}): Promise<WebAudioPrepared> {
-  const degrade: WebAudioPrepared = { url: stableUrl, release: NOOP, cached: false, stableUrl: null, done: Promise.resolve(false) };
+export async function prepareWebAudio(
+  stableUrl: string,
+  options: PrepareOptions = {},
+): Promise<WebAudioPrepared> {
+  const degrade: WebAudioPrepared = {
+    url: stableUrl,
+    release: NOOP,
+    cached: false,
+    stableUrl: null,
+    done: Promise.resolve(false),
+  };
   if (!webCacheAvailable()) return degrade;
   const key = normalizeWebCacheKey(stableUrl, options.base);
   if (!key) return degrade;
   if (options.signal?.aborted) return { ...degrade, stableUrl: key };
   const hit = await acquireCachedAudio(key, options);
-  if (options.signal?.aborted) { hit?.release(); return { ...degrade, stableUrl: key }; }
-  if (hit) return { url: hit.url, release: hit.release, cached: true, stableUrl: key, done: Promise.resolve(true) };
+  if (options.signal?.aborted) {
+    hit?.release();
+    return { ...degrade, stableUrl: key };
+  }
+  if (hit)
+    return {
+      url: hit.url,
+      release: hit.release,
+      cached: true,
+      stableUrl: key,
+      done: Promise.resolve(true),
+    };
   const done = startDownload(key, options);
   return { url: stableUrl, release: NOOP, cached: false, stableUrl: key, done };
 }
@@ -651,7 +782,7 @@ export function setWebAudioCacheLimit(bytes: number): number {
   }
   void serializeWrite(async () => {
     await ensureIndex();
-    while (totalBytes() > next && (await evictOne('__none__'))) {
+    while (totalBytes() > next && (await evictOne("__none__"))) {
       /* 逐出到界内 */
     }
   }).catch(NOOP);
@@ -663,7 +794,10 @@ export function getWebAudioCacheLimit(): number {
 }
 
 /** 清理本模块的全部音频缓存：中止在途、清索引与元数据；正在播放的 Blob URL 不撤销。 */
-export async function clearWebAudioCache(): Promise<{ freedBytes: number; entries: number }> {
+export async function clearWebAudioCache(): Promise<{
+  freedBytes: number;
+  entries: number;
+}> {
   clearToken++;
   const freedBytes = totalBytes();
   const entries = sizes.size;
@@ -691,27 +825,33 @@ export async function clearWebAudioCache(): Promise<{ freedBytes: number; entrie
   } catch {
     /* 忽略 */
   }
-  emit({ type: 'cleared' });
+  emit({ type: "cleared" });
   return { freedBytes, entries };
 }
 
-export function subscribeWebCacheEvents(listener: (event: WebCacheEvent) => void): () => void {
+export function subscribeWebCacheEvents(
+  listener: (event: WebCacheEvent) => void,
+): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
-export type WebAudioEntryState = 'cached' | 'downloading' | 'none' | 'unsupported';
+export type WebAudioEntryState =
+  "cached" | "downloading" | "none" | "unsupported";
 
 /** UI 用：单条目的当前状态（cached=完整可离线；downloading=后台下载中）。 */
-export async function getWebAudioEntryState(stableUrl: string, options: PrepareOptions = {}): Promise<WebAudioEntryState> {
-  if (!webCacheAvailable()) return 'unsupported';
+export async function getWebAudioEntryState(
+  stableUrl: string,
+  options: PrepareOptions = {},
+): Promise<WebAudioEntryState> {
+  if (!webCacheAvailable()) return "unsupported";
   const key = normalizeWebCacheKey(stableUrl, options.base);
-  if (!key) return 'none';
-  if (blobs.has(key)) return 'cached';
-  if (inflight.has(key)) return 'downloading';
+  if (!key) return "none";
+  if (blobs.has(key)) return "cached";
+  if (inflight.has(key)) return "downloading";
   await ensureIndex();
-  if (sizes.has(key)) return 'cached';
-  return (await cacheMatch(key)) ? 'cached' : 'none';
+  if (sizes.has(key)) return "cached";
+  return (await cacheMatch(key)) ? "cached" : "none";
 }
 
 /** 测试专用：重置内存态（不动 CacheStorage），用于模拟页面重载后的冷启动命中。 */
@@ -738,5 +878,9 @@ export function __resetWebAudioCacheStateForTest(): void {
 
 /** 测试专用：读取 blob revoke 记录与内部名。 */
 export function __webCacheInternalsForTest() {
-  return { name: WEB_AUDIO_CACHE_NAME, revoked: releasedBlobUrls, clearRevoked: () => (releasedBlobUrls = []) };
+  return {
+    name: WEB_AUDIO_CACHE_NAME,
+    revoked: releasedBlobUrls,
+    clearRevoked: () => (releasedBlobUrls = []),
+  };
 }

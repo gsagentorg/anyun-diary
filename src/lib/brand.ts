@@ -12,7 +12,7 @@
  * 本模块是纯函数集合（不读 `$env`、不引 Svelte 运行时），便于直接单测。
  */
 
-export const BRAND_FILES = ['avatar.png', 'cover.jpg'] as const;
+export const BRAND_FILES = ["avatar.png", "cover.jpg"] as const;
 export type BrandFile = (typeof BRAND_FILES)[number];
 
 /** 首次加载 + 失败重试一次；达到即降级为占位。 */
@@ -23,7 +23,7 @@ export function isBrandFile(file: string): file is BrandFile {
 }
 
 function withTrailingSlash(value: string): string {
-  return value.endsWith('/') ? value : value + '/';
+  return value.endsWith("/") ? value : value + "/";
 }
 
 /**
@@ -31,10 +31,12 @@ function withTrailingSlash(value: string): string {
  * 只接受：绝对 http(s) URL，或以单个 `/` 开头的同源路径。
  * 拒绝协议相对（`//host`）、相对路径、查询串/hash、URL 内嵌凭据。
  */
-export function normalizeBrandBase(value: string | null | undefined): string | null {
-  const raw = typeof value === 'string' ? value.trim() : '';
+export function normalizeBrandBase(
+  value: string | null | undefined,
+): string | null {
+  const raw = typeof value === "string" ? value.trim() : "";
   if (!raw) return null;
-  if (raw.startsWith('//')) return null;
+  if (raw.startsWith("//")) return null;
   if (/^https?:\/\//i.test(raw)) {
     let url: URL;
     try {
@@ -42,29 +44,39 @@ export function normalizeBrandBase(value: string | null | undefined): string | n
     } catch {
       return null;
     }
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return null;
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    )
+      return null;
     return withTrailingSlash(url.href);
   }
-  if (raw.startsWith('/')) {
-    if (raw.includes('?') || raw.includes('#')) return null;
+  if (raw.startsWith("/")) {
+    if (raw.includes("?") || raw.includes("#")) return null;
     return withTrailingSlash(raw);
   }
   return null;
 }
 
 /** 解析品牌基址：显式 > 数据后端同源 > 同源兜底。 */
-export function resolveBrandBase(explicit?: string | null, dataBase?: string | null): string {
+export function resolveBrandBase(
+  explicit?: string | null,
+  dataBase?: string | null,
+): string {
   const explicitBase = normalizeBrandBase(explicit);
   if (explicitBase) return explicitBase;
   const data = normalizeBrandBase(dataBase);
-  if (data) return data + 'brand/';
-  return '/brand/';
+  if (data) return data + "brand/";
+  return "/brand/";
 }
 
 /** 拼接单个品牌图 URL；文件名必须在白名单内。 */
 export function brandAssetUrl(base: string, file: string): string {
-  if (!isBrandFile(file)) throw new Error('Unknown brand asset: ' + file);
-  const normalized = normalizeBrandBase(base) ?? '/brand/';
+  if (!isBrandFile(file)) throw new Error("Unknown brand asset: " + file);
+  const normalized = normalizeBrandBase(base) ?? "/brand/";
   return normalized + file;
 }
 
@@ -74,8 +86,8 @@ export function brandAssetUrl(base: string, file: string): string {
  */
 export function brandAttemptSrc(src: string, attempt: number): string {
   if (!Number.isInteger(attempt) || attempt <= 0) return src;
-  const separator = src.includes('?') ? '&' : '?';
-  return src + separator + 'retry=' + attempt;
+  const separator = src.includes("?") ? "&" : "?";
+  return src + separator + "retry=" + attempt;
 }
 
 /** 是否已用尽尝试（应降级为占位，不再发起请求，避免报错风暴）。 */

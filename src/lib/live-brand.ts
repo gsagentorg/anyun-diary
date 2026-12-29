@@ -13,24 +13,28 @@ export interface LiveBrandImages {
 }
 
 export function normalizeLiveImageUrl(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
+  if (typeof value !== "string") return null;
   const raw = value.trim();
   if (!raw) return null;
-  const absolute = raw.startsWith('//') ? 'https:' + raw : raw;
+  const absolute = raw.startsWith("//") ? "https:" + raw : raw;
   let url: URL;
   try {
     url = new URL(absolute);
   } catch {
     return null;
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
   return url.href;
 }
 
 type RoomPayload = { data?: { user_cover?: unknown } } | null | undefined;
-type AnchorPayload = { data?: { info?: { face?: unknown } } } | null | undefined;
+type AnchorPayload =
+  { data?: { info?: { face?: unknown } } } | null | undefined;
 
-export function mapLiveBrandImages(room: unknown, anchor: unknown): LiveBrandImages {
+export function mapLiveBrandImages(
+  room: unknown,
+  anchor: unknown,
+): LiveBrandImages {
   const roomData = (room as RoomPayload)?.data;
   const anchorInfo = (anchor as AnchorPayload)?.data?.info;
   return {

@@ -1,6 +1,6 @@
 export type Interval = { start: number; end: number };
 
-export type SegKind = 'song' | 'micro' | 'blank';
+export type SegKind = "song" | "micro" | "blank";
 
 export type Seg = {
   kind: SegKind;
@@ -28,12 +28,24 @@ export type LaneScaleParams = {
   minGapPx: number;
 };
 
-const DEFAULT_PARAMS: LaneScaleParams = { M: 600, sigma: 1, songShare: 0.8, minGapPx: 6 };
+const DEFAULT_PARAMS: LaneScaleParams = {
+  M: 600,
+  sigma: 1,
+  songShare: 0.8,
+  minGapPx: 6,
+};
 
-const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+const clamp = (v: number, lo: number, hi: number): number =>
+  v < lo ? lo : v > hi ? hi : v;
 
 /** 页面级归一化灰阶：c 在 [cMin,cMax] 内 log2 感知等距映射到 [lo,hi]，cMin 最浅、cMax 最深；区间退化取中点 */
-export function lstarForRange(c: number, cMin: number, cMax: number, lo = 45, hi = 88): number {
+export function lstarForRange(
+  c: number,
+  cMin: number,
+  cMax: number,
+  lo = 45,
+  hi = 88,
+): number {
   if (!(c > 1)) return hi;
   const lmin = Math.log2(Math.max(cMin, 1.0001));
   const lmax = Math.log2(Math.max(cMax, lmin * 1.0001));
@@ -60,7 +72,10 @@ export function buildLaneScale(
   const P: LaneScaleParams = { ...DEFAULT_PARAMS, ...p };
 
   const list = songs
-    .map((s) => ({ start: Math.max(s.start, dayStart), end: Math.min(s.end, dayEnd) }))
+    .map((s) => ({
+      start: Math.max(s.start, dayStart),
+      end: Math.min(s.end, dayEnd),
+    }))
     .filter((s) => s.end > s.start)
     .sort((a, b) => a.start - b.start);
   if (list.length === 0) return null;
@@ -70,20 +85,21 @@ export function buildLaneScale(
   let cursor = dayStart;
   let i = 0;
   while (i < list.length) {
-    if (list[i].start > cursor) raws.push({ kind: 'blank', t0: cursor, t1: list[i].start });
-    raws.push({ kind: 'song', t0: list[i].start, t1: list[i].end });
+    if (list[i].start > cursor)
+      raws.push({ kind: "blank", t0: cursor, t1: list[i].start });
+    raws.push({ kind: "song", t0: list[i].start, t1: list[i].end });
     let j = i + 1;
     while (j < list.length && list[j].start - list[j - 1].end < P.M) {
       const g0 = list[j - 1].end;
       const g1 = list[j].start;
-      if (g1 > g0) raws.push({ kind: 'micro', t0: g0, t1: g1 });
-      raws.push({ kind: 'song', t0: list[j].start, t1: list[j].end });
+      if (g1 > g0) raws.push({ kind: "micro", t0: g0, t1: g1 });
+      raws.push({ kind: "song", t0: list[j].start, t1: list[j].end });
       j++;
     }
     cursor = list[j - 1].end;
     i = j;
   }
-  if (dayEnd > cursor) raws.push({ kind: 'blank', t0: cursor, t1: dayEnd });
+  if (dayEnd > cursor) raws.push({ kind: "blank", t0: cursor, t1: dayEnd });
 
   const mins = (a: number, b: number) => (b - a) / 60;
   let T_song = 0;
@@ -91,8 +107,8 @@ export function buildLaneScale(
   let T_blank = 0;
   for (const r of raws) {
     const m = mins(r.t0, r.t1);
-    if (r.kind === 'song') T_song += m;
-    else if (r.kind === 'micro') T_micro += m;
+    if (r.kind === "song") T_song += m;
+    else if (r.kind === "micro") T_micro += m;
     else T_blank += m;
   }
   const S = T_song + P.sigma * T_micro;
@@ -104,11 +120,25 @@ export function buildLaneScale(
 
   const segs: Seg[] = raws.map((r) => {
     const m = mins(r.t0, r.t1);
-    const w = r.kind === 'song' ? m * xs : r.kind === 'micro' ? m * P.sigma * xs : m * rho * xs;
-    return { kind: r.kind, t0: r.t0, t1: r.t1, x0: 0, x1: 0, minutes: m, width: w, c: null };
+    const w =
+      r.kind === "song"
+        ? m * xs
+        : r.kind === "micro"
+          ? m * P.sigma * xs
+          : m * rho * xs;
+    return {
+      kind: r.kind,
+      t0: r.t0,
+      t1: r.t1,
+      x0: 0,
+      x1: 0,
+      minutes: m,
+      width: w,
+      c: null,
+    };
   });
 
-  const blanks = segs.filter((s) => s.kind === 'blank');
+  const blanks = segs.filter((s) => s.kind === "blank");
   const EPS = 1e-9;
   const floored = new Set<Seg>();
   let deficit = 0;
@@ -144,7 +174,7 @@ export function buildLaneScale(
     s.x0 = x;
     x += s.width;
     s.x1 = x;
-    if (s.kind === 'blank') s.c = (s.minutes / s.width) * xs; // 相对线性（歌）刻度的压缩倍数：无量纲、视口无关、整体缩放不变
+    if (s.kind === "blank") s.c = (s.minutes / s.width) * xs; // 相对线性（歌）刻度的压缩倍数：无量纲、视口无关、整体缩放不变
   }
 
   const last = segs[segs.length - 1];
@@ -160,7 +190,8 @@ export function buildLaneScale(
     if (xp <= segs[0].x0) return segs[0].t0;
     if (xp >= last.x1) return last.t1;
     for (const s of segs) {
-      if (xp <= s.x1) return s.t0 + ((xp - s.x0) / (s.x1 - s.x0)) * (s.t1 - s.t0);
+      if (xp <= s.x1)
+        return s.t0 + ((xp - s.x0) / (s.x1 - s.x0)) * (s.t1 - s.t0);
     }
     return last.t1;
   };
@@ -186,7 +217,8 @@ export function layoutSongs(
   for (let i = 0; i < spans.length; i++) {
     const s = spans[i];
     const left = Math.max(s.x0, cursor);
-    const rightBound = i < spans.length - 1 ? spans[i + 1].x0 - gap : s.x1 + minW;
+    const rightBound =
+      i < spans.length - 1 ? spans[i + 1].x0 - gap : s.x1 + minW;
     const available = rightBound - left;
     const width = Math.max(1, Math.min(Math.max(minW, s.x1 - s.x0), available));
     out.push({ left, width });
@@ -211,7 +243,8 @@ export function lstarToRgb(L: number): [number, number, number] {
   const X = 95.047 * f;
   const Y = 100 * f;
   const Z = 108.883 * f;
-  const enc = (v: number) => (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+  const enc = (v: number) =>
+    v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
   const to255 = (v: number) => Math.round(clamp(enc(v), 0, 1) * 255);
   return [
     to255((3.2406 * X - 1.5372 * Y - 0.4986 * Z) / 100),

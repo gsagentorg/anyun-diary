@@ -36,23 +36,31 @@ export function catalogTimeouts(): CatalogTimeouts {
 }
 
 /** 只接受正有限数，其余输入忽略；给测试与后续调参用。 */
-export function configureCatalogTimeouts(overrides: Partial<CatalogTimeouts> = {}): void {
-  for (const key of ['requestMs', 'operationMs', 'nativeBridgeMs', 'coalesceMs'] as const) {
+export function configureCatalogTimeouts(
+  overrides: Partial<CatalogTimeouts> = {},
+): void {
+  for (const key of [
+    "requestMs",
+    "operationMs",
+    "nativeBridgeMs",
+    "coalesceMs",
+  ] as const) {
     const value = overrides[key];
-    if (typeof value === 'number' && Number.isFinite(value) && value > 0) timeouts[key] = Math.round(value);
+    if (typeof value === "number" && Number.isFinite(value) && value > 0)
+      timeouts[key] = Math.round(value);
   }
 }
 
 export class CatalogTimeoutError extends Error {
   constructor() {
-    super('请求超时');
-    this.name = 'CatalogTimeoutError';
+    super("请求超时");
+    this.name = "CatalogTimeoutError";
   }
 }
 
 export function abortedError(): Error {
-  const error = new Error('Aborted');
-  error.name = 'AbortError';
+  const error = new Error("Aborted");
+  error.name = "AbortError";
   return error;
 }
 
@@ -70,7 +78,10 @@ export interface BoundedOptions {
  * - settle 时定时器与监听器必定清理；
  * - 外部信号已 abort 或 timeoutMs<=0 时 task 根本不会启动。
  */
-export function bounded<T>(task: (signal: AbortSignal) => Promise<T> | T, { timeoutMs, signal }: BoundedOptions = {}): Promise<T> {
+export function bounded<T>(
+  task: (signal: AbortSignal) => Promise<T> | T,
+  { timeoutMs, signal }: BoundedOptions = {},
+): Promise<T> {
   const limit = timeoutMs ?? timeouts.requestMs;
   return new Promise<T>((resolve, reject) => {
     if (signal?.aborted) {
@@ -87,7 +98,7 @@ export function bounded<T>(task: (signal: AbortSignal) => Promise<T> | T, { time
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      signal?.removeEventListener('abort', onExternal);
+      signal?.removeEventListener("abort", onExternal);
       deliver();
     };
     const abortInner = () => {
@@ -105,7 +116,7 @@ export function bounded<T>(task: (signal: AbortSignal) => Promise<T> | T, { time
       abortInner();
       settle(() => reject(new CatalogTimeoutError()));
     }, limit);
-    signal?.addEventListener('abort', onExternal, { once: true });
+    signal?.addEventListener("abort", onExternal, { once: true });
     let running: Promise<T>;
     try {
       running = Promise.resolve(task(inner.signal));
@@ -114,13 +125,16 @@ export function bounded<T>(task: (signal: AbortSignal) => Promise<T> | T, { time
       return;
     }
     running.then(
-      value => settle(() => resolve(value)),
-      error => settle(() => reject(error)),
+      (value) => settle(() => resolve(value)),
+      (error) => settle(() => reject(error)),
     );
   });
 }
 
 /** fetchIndex 整体操作已超过截止时间 = 残留请求（后台冻结定时器 / 网络栈挂起的典型形态），可以被退休。 */
-export function shouldRetireOperation(startedAt: number, now: number = Date.now()): boolean {
+export function shouldRetireOperation(
+  startedAt: number,
+  now: number = Date.now(),
+): boolean {
   return now - startedAt >= timeouts.operationMs;
 }

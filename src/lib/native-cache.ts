@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin } from "@capacitor/core";
 
 /**
  * 原生缓存桥（iOS）。网页层只做「URL 适配 + 调用」，不实现任何缓存逻辑：
@@ -10,16 +10,22 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
  * - 其余方法服务于设置/调试入口（统计、清空、调整策略）。
  */
 
-export const NATIVE_CACHE_SCHEME = 'anyun-cache';
-export const NATIVE_CACHE_HOST = 'media';
-export const NATIVE_CACHE_PLUGIN = 'AnyunCache';
+export const NATIVE_CACHE_SCHEME = "anyun-cache";
+export const NATIVE_CACHE_HOST = "media";
+export const NATIVE_CACHE_PLUGIN = "AnyunCache";
 // Baseline methods remain compatible with older installed shells.
-export const NATIVE_CACHE_METHODS = ['configure', 'stats', 'clear', 'setPolicy', 'fetchJSON'] as const;
-export const NATIVE_CACHE_OPTIONAL_METHODS = ['mediaStatus'] as const;
+export const NATIVE_CACHE_METHODS = [
+  "configure",
+  "stats",
+  "clear",
+  "setPolicy",
+  "fetchJSON",
+] as const;
+export const NATIVE_CACHE_OPTIONAL_METHODS = ["mediaStatus"] as const;
 export const NATIVE_MEDIA_STATUS_BATCH_SIZE = 100;
 
-export type CacheScope = 'all' | 'media' | 'json';
-export type CacheSource = 'cache' | 'network' | 'stale';
+export type CacheScope = "all" | "media" | "json";
+export type CacheSource = "cache" | "network" | "stale";
 
 export interface CachePolicy {
   maxBytes: number;
@@ -37,7 +43,10 @@ export const DEFAULT_CACHE_POLICY: CachePolicy = {
 };
 
 /** [min, max]，与 Swift 的夹取范围一致。 */
-export const CACHE_POLICY_LIMITS: Record<keyof CachePolicy, readonly [number, number]> = {
+export const CACHE_POLICY_LIMITS: Record<
+  keyof CachePolicy,
+  readonly [number, number]
+> = {
   maxBytes: [16_777_216, 4_294_967_296],
   maxEntries: [64, 20_000],
   mediaRevalidateSeconds: [3_600, 2_592_000],
@@ -63,12 +72,23 @@ export interface FetchJSONResult<T = unknown> {
 /** 原生插件的最小契约面；测试用假实现替代。 */
 export interface NativeCacheApi {
   /** Optional on older shells; only complete, verified media is cached=true. */
-  mediaStatus?(options: { urls: string[] }): Promise<{ statuses: { url: string; cached: boolean }[] }>;
-  configure?(options: { policy?: Partial<CachePolicy> }): Promise<{ policy: CachePolicy }>;
+  mediaStatus?(options: {
+    urls: string[];
+  }): Promise<{ statuses: { url: string; cached: boolean }[] }>;
+  configure?(options: {
+    policy?: Partial<CachePolicy>;
+  }): Promise<{ policy: CachePolicy }>;
   stats(): Promise<CacheStats>;
-  clear(options: { scope?: CacheScope }): Promise<{ freedBytes: number; entries: number }>;
-  setPolicy(options: { policy: Partial<CachePolicy> }): Promise<{ policy: CachePolicy }>;
-  fetchJSON(options: { url: string; force?: boolean }): Promise<FetchJSONResult>;
+  clear(options: {
+    scope?: CacheScope;
+  }): Promise<{ freedBytes: number; entries: number }>;
+  setPolicy(options: {
+    policy: Partial<CachePolicy>;
+  }): Promise<{ policy: CachePolicy }>;
+  fetchJSON(options: {
+    url: string;
+    force?: boolean;
+  }): Promise<FetchJSONResult>;
 }
 
 let probed = false;
@@ -93,54 +113,77 @@ export function nativeCacheAvailable(): boolean {
   return nativeCacheApi() !== null;
 }
 
-function clampNumber(value: unknown, [min, max]: readonly [number, number], fallback: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+function clampNumber(
+  value: unknown,
+  [min, max]: readonly [number, number],
+  fallback: number,
+): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
 /** 未给字段沿用 base；非法值回落 base；结果一定落在 CACHE_POLICY_LIMITS 内。 */
-export function clampCachePolicy(input: Partial<CachePolicy> | null | undefined, base: CachePolicy = DEFAULT_CACHE_POLICY): CachePolicy {
+export function clampCachePolicy(
+  input: Partial<CachePolicy> | null | undefined,
+  base: CachePolicy = DEFAULT_CACHE_POLICY,
+): CachePolicy {
   const source = input ?? {};
   return {
-    maxBytes: clampNumber(source.maxBytes, CACHE_POLICY_LIMITS.maxBytes, base.maxBytes),
-    maxEntries: clampNumber(source.maxEntries, CACHE_POLICY_LIMITS.maxEntries, base.maxEntries),
+    maxBytes: clampNumber(
+      source.maxBytes,
+      CACHE_POLICY_LIMITS.maxBytes,
+      base.maxBytes,
+    ),
+    maxEntries: clampNumber(
+      source.maxEntries,
+      CACHE_POLICY_LIMITS.maxEntries,
+      base.maxEntries,
+    ),
     mediaRevalidateSeconds: clampNumber(
       source.mediaRevalidateSeconds,
       CACHE_POLICY_LIMITS.mediaRevalidateSeconds,
       base.mediaRevalidateSeconds,
     ),
-    jsonStaleSeconds: clampNumber(source.jsonStaleSeconds, CACHE_POLICY_LIMITS.jsonStaleSeconds, base.jsonStaleSeconds),
+    jsonStaleSeconds: clampNumber(
+      source.jsonStaleSeconds,
+      CACHE_POLICY_LIMITS.jsonStaleSeconds,
+      base.jsonStaleSeconds,
+    ),
   };
 }
 
 /** 原始 https 地址 → 原生 scheme 地址；非 https/非法地址返回 null（web 侧保持原样）。 */
 export function buildCacheAudioURL(remote: string): string | null {
-  if (typeof remote !== 'string' || !remote) return null;
+  if (typeof remote !== "string" || !remote) return null;
   let target: URL;
   try {
     target = new URL(remote);
   } catch {
     return null;
   }
-  if (target.protocol !== 'https:') return null;
+  if (target.protocol !== "https:") return null;
   return `${NATIVE_CACHE_SCHEME}://${NATIVE_CACHE_HOST}?u=${encodeURIComponent(target.href)}`;
 }
 
 /** 反向解析（诊断/测试用）；不是本 scheme 或目标非 https 时返回 null。 */
 export function parseCacheAudioURL(cacheURL: string): string | null {
-  if (typeof cacheURL !== 'string' || !cacheURL) return null;
+  if (typeof cacheURL !== "string" || !cacheURL) return null;
   let parsed: URL;
   try {
     parsed = new URL(cacheURL);
   } catch {
     return null;
   }
-  if (parsed.protocol !== `${NATIVE_CACHE_SCHEME}:` || parsed.hostname !== NATIVE_CACHE_HOST) return null;
-  const raw = parsed.searchParams.get('u');
+  if (
+    parsed.protocol !== `${NATIVE_CACHE_SCHEME}:` ||
+    parsed.hostname !== NATIVE_CACHE_HOST
+  )
+    return null;
+  const raw = parsed.searchParams.get("u");
   if (!raw) return null;
   try {
     const target = new URL(raw);
-    return target.protocol === 'https:' ? target.href : null;
+    return target.protocol === "https:" ? target.href : null;
   } catch {
     return null;
   }
@@ -154,7 +197,10 @@ export function isCacheAudioURL(url: string): boolean {
  * `<audio src>` 的最终地址：原生可用 → scheme 地址（由原生缓存提供，命中即刻播放）；
  * 否则原样返回。永远不抛异常：播放不能因为缓存层出问题而中断。
  */
-export function nativeAudioSrc(url: string, api: NativeCacheApi | null = nativeCacheApi()): string {
+export function nativeAudioSrc(
+  url: string,
+  api: NativeCacheApi | null = nativeCacheApi(),
+): string {
   if (!api || !url) return url;
   return buildCacheAudioURL(url) ?? url;
 }
@@ -169,11 +215,16 @@ export async function nativeFetchJSON<T = unknown>(
 ): Promise<FetchJSONResult<T> | null> {
   const api = options.api === undefined ? nativeCacheApi() : options.api;
   if (!api) return null;
-  const result = await api.fetchJSON({ url, ...(options.force ? { force: true } : {}) });
+  const result = await api.fetchJSON({
+    url,
+    ...(options.force ? { force: true } : {}),
+  });
   return { ...result, data: result.data as T };
 }
 
-export async function nativeCacheStats(api: NativeCacheApi | null = nativeCacheApi()): Promise<CacheStats | null> {
+export async function nativeCacheStats(
+  api: NativeCacheApi | null = nativeCacheApi(),
+): Promise<CacheStats | null> {
   if (!api) return null;
   try {
     return await api.stats();
@@ -183,13 +234,13 @@ export async function nativeCacheStats(api: NativeCacheApi | null = nativeCacheA
 }
 
 export async function clearNativeCache(
-  scope: CacheScope = 'all',
+  scope: CacheScope = "all",
   api: NativeCacheApi | null = nativeCacheApi(),
 ): Promise<{ freedBytes: number; entries: number } | null> {
   if (!api) return null;
   try {
     const result = await api.clear({ scope });
-    if (scope !== 'json') notifyNativeCacheChanged();
+    if (scope !== "json") notifyNativeCacheChanged();
     return result;
   } catch {
     return null;
@@ -204,7 +255,9 @@ export async function setNativeCachePolicy(
   try {
     const result = await api.setPolicy({ policy: clampCachePolicy(policy) });
     notifyNativeCacheChanged();
-    return result?.policy ? clampCachePolicy(result.policy) : clampCachePolicy(policy);
+    return result?.policy
+      ? clampCachePolicy(result.policy)
+      : clampCachePolicy(policy);
   } catch {
     return null;
   }
@@ -212,8 +265,8 @@ export async function setNativeCachePolicy(
 
 /** 人类可读的缓存占用。 */
 export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB'];
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
   let value = bytes;
   let unit = 0;
   while (value >= 1024 && unit < units.length - 1) {
@@ -228,19 +281,25 @@ export function formatBytes(bytes: number): string {
  */
 export function audioFailureText(online: boolean): string {
   return online
-    ? '音频加载失败：网络或数据源异常，可重试'
-    : '离线，且本曲未缓存，无法播放';
+    ? "音频加载失败：网络或数据源异常，可重试"
+    : "离线，且本曲未缓存，无法播放";
 }
-export type NativeMediaAvailability = 'cached' | 'missing' | 'unknown';
+export type NativeMediaAvailability = "cached" | "missing" | "unknown";
 const nativeCacheListeners = new Set<() => void>();
 function notifyNativeCacheChanged(): void {
   for (const listener of nativeCacheListeners) {
-    try { listener(); } catch { /* Cache observers cannot break settings. */ }
+    try {
+      listener();
+    } catch {
+      /* Cache observers cannot break settings. */
+    }
   }
 }
 export function subscribeNativeCacheChanges(listener: () => void): () => void {
   nativeCacheListeners.add(listener);
-  return () => { nativeCacheListeners.delete(listener); };
+  return () => {
+    nativeCacheListeners.delete(listener);
+  };
 }
 
 /** Exact stable playback URLs; absent/failed/malformed replies are unknown.
@@ -250,22 +309,32 @@ export async function nativeMediaStatus(
   api: NativeCacheApi | null = nativeCacheApi(),
 ): Promise<Record<string, NativeMediaAvailability>> {
   const unique = [...new Set(urls)];
-  const result: Record<string, NativeMediaAvailability> = Object.fromEntries(unique.map(url => [url, 'unknown']));
+  const result: Record<string, NativeMediaAvailability> = Object.fromEntries(
+    unique.map((url) => [url, "unknown"]),
+  );
   if (!api?.mediaStatus) return result;
-  for (let offset = 0; offset < unique.length; offset += NATIVE_MEDIA_STATUS_BATCH_SIZE) {
+  for (
+    let offset = 0;
+    offset < unique.length;
+    offset += NATIVE_MEDIA_STATUS_BATCH_SIZE
+  ) {
     const batch = unique.slice(offset, offset + NATIVE_MEDIA_STATUS_BATCH_SIZE);
     try {
       const reply = await api.mediaStatus({ urls: batch });
       if (!Array.isArray(reply?.statuses)) continue;
       const rows = new Map<string, unknown[]>();
       for (const row of reply.statuses) {
-        if (!row || typeof row.url !== 'string' || !batch.includes(row.url)) continue;
+        if (!row || typeof row.url !== "string" || !batch.includes(row.url))
+          continue;
         rows.set(row.url, [...(rows.get(row.url) ?? []), row.cached]);
       }
       for (const [url, values] of rows) {
-        if (values.length === 1 && typeof values[0] === 'boolean') result[url] = values[0] ? 'cached' : 'missing';
+        if (values.length === 1 && typeof values[0] === "boolean")
+          result[url] = values[0] ? "cached" : "missing";
       }
-    } catch { /* Older shell / IO failure: retain unknown, no retry. */ }
+    } catch {
+      /* Older shell / IO failure: retain unknown, no retry. */
+    }
   }
   return result;
 }

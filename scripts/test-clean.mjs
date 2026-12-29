@@ -33,8 +33,8 @@ async function seed() {
   await writeFile(join(root, "cap", "index.html"), "cap");
   await mkdir(join(root, ".svelte-kit"), { recursive: true });
   await writeFile(join(root, ".svelte-kit", "x"), "kit");
-  await mkdir(join(root, ".publish-cache"), { recursive: true });
-  await writeFile(join(root, ".publish-cache", "x"), "publish");
+  await mkdir(join(root, ".cache/publish"), { recursive: true });
+  await writeFile(join(root, ".cache/publish", "x"), "publish");
   await mkdir(join(root, "static"), { recursive: true });
   await writeFile(join(root, "static", "native-lyrics.json"), "legacy");
   await writeFile(join(root, "static", "keep.txt"), "keep");
@@ -57,7 +57,6 @@ try {
     "build",
     "cap",
     ".svelte-kit",
-    ".publish-cache",
     ".cache",
   ]) {
     assert.equal(
@@ -106,7 +105,7 @@ try {
   );
 
   console.log(
-    "clean tests passed: build/cap/.svelte-kit/.publish-cache, branding cache, legacy lyrics; source/deps preserved; idempotent",
+    "clean tests passed: build/cap/.svelte-kit/.cache/publish, branding cache, legacy lyrics; source/deps preserved; idempotent",
   );
 } finally {
   await rm(root, { recursive: true, force: true });

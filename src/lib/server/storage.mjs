@@ -162,7 +162,7 @@ export function configuredStore(env) {
   if (!kind) throw Error("Missing CATALOG_STORAGE (local | blob | s3)");
   if (kind === "s3") return s3Store(env);
   if (kind === "local")
-    return localStore(env.CATALOG_LOCAL_DIR || ".publish-cache");
+    return localStore(env.CATALOG_LOCAL_DIR || ".cache/publish");
   if (kind === "blob") {
     if (!env.BLOB_BASE_URL)
       throw Error("Missing BLOB_BASE_URL (required when CATALOG_STORAGE=blob)");

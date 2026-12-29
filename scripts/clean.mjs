@@ -11,7 +11,6 @@ const TARGETS = [
   "cap",
   ".svelte-kit",
   ".cache",
-  ".publish-cache",
   "static/native-lyrics.json",
 ];
 

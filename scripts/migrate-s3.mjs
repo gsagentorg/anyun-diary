@@ -1007,7 +1007,7 @@ export function sourceFromEnv(
   if (!storage)
     throw Error("Missing CATALOG_STORAGE (s3 | local) or SOURCE_AUDIO_BASE");
   if (storage === "local") {
-    const root = env.CATALOG_LOCAL_DIR || ".publish-cache";
+    const root = env.CATALOG_LOCAL_DIR || ".cache/publish";
     return createLocalSource({ root, store: configuredStore(env) });
   }
   if (storage !== "s3")

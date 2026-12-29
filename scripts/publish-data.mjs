@@ -103,7 +103,7 @@ export function resolveCacheDir(value = process.env.PUBLISH_CACHE_DIR) {
       throw Error("PUBLISH_CACHE_DIR must be a directory path");
     return value;
   }
-  return join(process.cwd(), ".publish-cache");
+  return join(process.cwd(), ".cache/publish");
 }
 async function encoderSignature(executeMedia, includeVideo, videoCodecArgs) {
   try {

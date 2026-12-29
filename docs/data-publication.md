@@ -27,7 +27,7 @@ current 仅在 404 时显式兼容旧 manifest.json；损坏/空 current、缺�
 
 命令：pnpm run data:publish -- --audio-dir YOUR-AUDIO-DIRECTORY-HERE --lrc-dir YOUR-LRC-DIRECTORY-HERE。输入只读；不探查主录像。真实发布另行明确授权。
 
-音频转码可调三个环境变量：`PUBLISH_CONCURRENCY` 是同时运行的 ffmpeg 数（默认 `os.availableParallelism()`，取正整数，否则直接报错）；ffmpeg 自身有良好的多线程优化，未主动限制 ffmpeg 线程数且文件不很小时建议设为 1；`PUBLISH_CACHE_DIR` 是内容寻址的 opus 缓存目录（默认当前 checkout 的 `.publish-cache/`，已由 .gitignore 忽略；不再使用共享的 `~/.cache` 位置）。缓存键 = 源文件 sha256 + 编码器签名（`ffmpeg -version` 首行与编码参数），命中即整段跳过转码；条目与其 `<key>.json` 边车（记录 size 与 sha256）同目录 rename 原子落盘；命中校验边车存在、size 一致且本地 sha256 与记录相符，缺失或不符则删除两者并重转。缓存不自动清理、换编码参数会自然产生新键，空间可直接删目录回收。`PUBLISH_VIDEO_CODEC_ARGS` 以空格分隔整体替换视频转码参数（视频转码很吃性能、耗时且极受硬件加速器影响，发布视频时必须显式设置，未设或留空直接报错），取值同样进入编码器签名，换值即换缓存键。
+音频转码可调三个环境变量：`PUBLISH_CONCURRENCY` 是同时运行的 ffmpeg 数（默认 `os.availableParallelism()`，取正整数，否则直接报错）；ffmpeg 自身有良好的多线程优化，未主动限制 ffmpeg 线程数且文件不很小时建议设为 1；`PUBLISH_CACHE_DIR` 是内容寻址的 opus 缓存目录（默认当前 checkout 的 `.cache/publish/`，已由 .gitignore 忽略；不使用共享的 `~/.cache` 位置）。缓存键 = 源文件 sha256 + 编码器签名（`ffmpeg -version` 首行与编码参数），命中即整段跳过转码；条目与其 `<key>.json` 边车（记录 size 与 sha256）同目录 rename 原子落盘；命中校验边车存在、size 一致且本地 sha256 与记录相符，缺失或不符则删除两者并重转。缓存不自动清理、换编码参数会自然产生新键，空间可直接删目录回收。`PUBLISH_VIDEO_CODEC_ARGS` 以空格分隔整体替换视频转码参数（视频转码很吃性能、耗时且极受硬件加速器影响，发布视频时必须显式设置，未设或留空直接报错），取值同样进入编码器签名，换值即换缓存键。
 
 ## 本轮验证范围
 

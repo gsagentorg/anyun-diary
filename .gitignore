@@ -8,11 +8,6 @@ cap/
 .env
 static/audio/
 scripts/__pycache__/
-
-# Per-checkout audio transcode cache (PUBLISH_CACHE_DIR override allowed).
-.publish-cache/
-
-# Build-time fetched assets (authoritative AppIcon avatar, gitignored).
 .cache/
 
 # Generated AppIcon: sync-app-icon output from the authoritative avatar, rebuilt by the
@@ -28,6 +23,3 @@ static/native-lyrics.json
 
 # Local historical catalog only; runtime catalogs live in configured storage.
 src/lib/data.json
-
-# Publish cahce: transcoded media + catalog blocks (CATALOG_LOCAL_DIR default).
-.publish-cache/

@@ -1,8 +1,10 @@
-import type {RequestHandler} from './$types';
-import * as publicEnv from '$env/static/public';
-import {mapLiveBrandImages} from '$lib/live-brand';
+import type { RequestHandler } from "./$types";
+import * as publicEnv from "$env/static/public";
+import { mapLiveBrandImages } from "$lib/live-brand";
 
-const rawRoomId = (publicEnv as unknown as Record<string, string | undefined>)['PUBLIC_LIVE_ROOM_ID'];
+const rawRoomId = (publicEnv as unknown as Record<string, string | undefined>)[
+  "PUBLIC_LIVE_ROOM_ID"
+];
 const ROOM_ID = rawRoomId && /^\d+$/.test(rawRoomId) ? Number(rawRoomId) : 0;
 const TTL = 60_000;
 
@@ -36,17 +38,20 @@ let cache: { at: number; data: LiveInfo } | null = null;
 const json = (data: LiveInfo) =>
   new Response(JSON.stringify(data), {
     status: 200,
-    headers: { 'content-type': 'application/json; charset=utf-8' },
+    headers: { "content-type": "application/json; charset=utf-8" },
   });
 
 const upstreamHeaders = {
-  'User-Agent': 'Mozilla/5.0',
-  Referer: 'https://live.bilibili.com/',
+  "User-Agent": "Mozilla/5.0",
+  Referer: "https://live.bilibili.com/",
 };
 
 async function fetchJson<T>(url: string): Promise<T | null> {
   try {
-    const res = await fetch(url, { headers: upstreamHeaders, signal: AbortSignal.timeout(5000) });
+    const res = await fetch(url, {
+      headers: upstreamHeaders,
+      signal: AbortSignal.timeout(5000),
+    });
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {
@@ -82,8 +87,13 @@ export const GET: RequestHandler = async () => {
   // 只取权威图片 URL，不代理字节：房间封面来自 get_info.user_cover，
   // 主播头像来自 get_anchor_in_room.info.face。
   const [room, anchor] = await Promise.all([
-    fetchJson<RoomPayload>('https://api.live.bilibili.com/room/v1/Room/get_info?room_id=' + ROOM_ID),
-    fetchJson<AnchorPayload>('https://api.live.bilibili.com/live_user/v1/UserInfo/get_anchor_in_room?roomid=' + ROOM_ID),
+    fetchJson<RoomPayload>(
+      "https://api.live.bilibili.com/room/v1/Room/get_info?room_id=" + ROOM_ID,
+    ),
+    fetchJson<AnchorPayload>(
+      "https://api.live.bilibili.com/live_user/v1/UserInfo/get_anchor_in_room?roomid=" +
+        ROOM_ID,
+    ),
   ]);
 
   const images = mapLiveBrandImages(room, anchor);
@@ -92,7 +102,10 @@ export const GET: RequestHandler = async () => {
     ? {
         live: roomData.live_status === 1,
         title: roomData.title ?? null,
-        area: [roomData.parent_area_name, roomData.area_name].filter(Boolean).join(' · ') || null,
+        area:
+          [roomData.parent_area_name, roomData.area_name]
+            .filter(Boolean)
+            .join(" · ") || null,
         ...images,
         checkedAt: new Date().toISOString(),
       }

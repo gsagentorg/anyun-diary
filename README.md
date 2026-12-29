@@ -94,7 +94,7 @@ docker build -t anyun-diary .
 docker run --rm -p 3000:3000 --env-file .env anyun-diary
 ```
 
-`PUBLIC_*`（含 `PUBLIC_LIVE_ROOM_ID`）与存储配置均在运行时从环境读取（见 `.env.example`）。监听地址由 `HOST` / `PORT` 控制，默认 `0.0.0.0:3000`。`main` 分支推送时 CI 构建 linux/amd64 与 linux/arm64 镜像并合成多架构 `sha-<7>`、`main` 标签。
+`PUBLIC_*`（含 `PUBLIC_LIVE_ROOM_ID`）与存储配置均在运行时从环境读取（见 `.env.example`）。监听地址由 `HOST` / `PORT` 控制，默认 `0.0.0.0:3000`。任意分支 push 时 CI 构建 linux/amd64 与 linux/arm64 镜像并合成多架构 `sha-<7>` 与分支名标签（`main` 分支即 `main`）；仅 `main` 推送会触发部署实例重启。
 
 本地 pnpm run dev；生产先 pnpm run build，再由已有服务管理器发布。端口、域名、隧道及具体 unit 属私有部署配置，不在此固化。不要照抄旧 RUNBOOK 的数据命令，不在测试时重启服务或发布真实存储。
 

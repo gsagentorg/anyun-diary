@@ -90,3 +90,145 @@ jobs:
           out="$(mktemp -d)"
           swiftc ios/App/App/NativeRetry.swift scripts/test-native-retry.swift -o "$out/native-retry-tests"
           "$out/native-retry-tests"
+
+  image-amd64:
+    name: (image) linux/amd64
+    needs: linux
+    if: github.repository == 'gsagentorg/anyun-diary' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      REGISTRY: registry.cn-hangzhou.aliyuncs.com
+      IMAGE: bcws/anyun-diary
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE }}
+          tags: |
+            type=sha,suffix=-amd64
+            type=ref,event=branch,suffix=-amd64
+
+      - name: Login to ACR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Build linux/amd64 image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            PUBLIC_LIVE_ROOM_ID=${{ vars.PUBLIC_LIVE_ROOM_ID }}
+          push: true
+          provenance: false
+          sbom: false
+
+  image-arm64:
+    name: (image) linux/arm64
+    needs: linux
+    if: github.repository == 'gsagentorg/anyun-diary' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    env:
+      REGISTRY: registry.cn-hangzhou.aliyuncs.com
+      IMAGE: bcws/anyun-diary
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE }}
+          tags: |
+            type=sha,suffix=-arm64
+            type=ref,event=branch,suffix=-arm64
+
+      - name: Login to ACR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Build linux/arm64 image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/arm64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            PUBLIC_LIVE_ROOM_ID=${{ vars.PUBLIC_LIVE_ROOM_ID }}
+          push: true
+          provenance: false
+          sbom: false
+
+  merge:
+    name: (image) multi-arch manifest
+    needs: [image-amd64, image-arm64]
+    if: github.repository == 'gsagentorg/anyun-diary' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      REGISTRY: registry.cn-hangzhou.aliyuncs.com
+      IMAGE: bcws/anyun-diary
+    steps:
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE }}
+          flavor: |
+            latest=false
+          tags: |
+            type=sha
+            type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' }}
+
+      - name: Login to ACR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      # Merge the per-architecture images pushed by image-amd64 / image-arm64.
+      - name: Create manifest list and push
+        run: |
+          set -euo pipefail
+          sha_tag=$(jq -r '[."tag-names"[] | select(startswith("sha-"))][0] // empty' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          test -n "$sha_tag"
+          src="${{ env.REGISTRY }}/${{ env.IMAGE }}:${sha_tag}"
+          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            "${src}-amd64" "${src}-arm64"
+
+      - name: Inspect image
+        run: docker buildx imagetools inspect ${{ env.REGISTRY }}/${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
+
+  restart:
+    name: (deploy) restart MCSM instance
+    needs: merge
+    if: github.repository == 'gsagentorg/anyun-diary' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-restart-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: gsmainagent/mcsm-restart-action@v1
+        with:
+          panel-url: ${{ secrets.MCSM_BCW2_TOP_BASE_URL }}
+          daemon-id: ${{ vars.ANYUN_DIARY_NODE_ID }}
+          instance-id: ${{ vars.ANYUN_DIARY_INSTANCE_ID }}
+          api-key: ${{ secrets.MCSM_BCW2_TOP_KEY }}

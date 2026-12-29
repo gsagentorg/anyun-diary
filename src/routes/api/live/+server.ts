@@ -36,7 +36,10 @@ let cache: { at: number; data: LiveInfo } | null = null;
 const json = (data: LiveInfo) =>
   new Response(JSON.stringify(data), {
     status: 200,
-    headers: { 'content-type': 'application/json; charset=utf-8' },
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    },
   });
 
 const upstreamHeaders = {

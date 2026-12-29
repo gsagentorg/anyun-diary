@@ -87,7 +87,7 @@ SvelteKit 2（Svelte 5 runes）+ Vite 7 + Tailwind CSS 4 + lucide-svelte；支�
 
 ### Docker 镜像
 
-仓库根的 `Dockerfile` 分两阶段构建 adapter-node 镜像（构建阶段装全量依赖并执行 `pnpm run build`，运行阶段只带生产依赖）：
+仓库根的 `Dockerfile` 多阶段构建 adapter-node 镜像（构建阶段装全量依赖并执行 `pnpm run build`，运行阶段只带生产依赖）：
 
 ```bash
 docker build -t anyun-diary --build-arg PUBLIC_LIVE_ROOM_ID=YOUR-ROOM-ID .

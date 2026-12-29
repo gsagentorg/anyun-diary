@@ -36,7 +36,7 @@
     "test:heatmap": "vite-node scripts/test-heatmap-domain.mjs",
     "test:background-recovery": "vite-node scripts/test-background-recovery.mjs",
     "test:months": "node --test src/lib/month-supply.test.js src/lib/month-cache.test.js src/lib/release-supply.test.js",
-    "test:catalog": "npm run test:s3 && vite-node scripts/test-audio-renewal.mjs && node scripts/test-audio-delivery.mjs && vite-node scripts/test-s3-application.mjs && python3 scripts/test_derive_catalog.py && node scripts/test-month-storage.mjs && vite-node scripts/test-month-search.mjs",
+    "test:catalog": "npm run test:s3 && vite-node scripts/test-audio-renewal.mjs && vite-node scripts/test-audio-renewal-empty-source.mjs && node scripts/test-audio-delivery.mjs && vite-node scripts/test-s3-application.mjs && python3 scripts/test_derive_catalog.py && node scripts/test-month-storage.mjs && vite-node scripts/test-month-search.mjs",
     "test:interactions": "node scripts/test-interactions.mjs",
     "data:migrate-s3": "node scripts/migrate-s3.mjs",
     "test:migrate-s3": "node scripts/test-migrate-s3.mjs",

@@ -165,17 +165,28 @@ assert(
     .filter((c) => c.constructor.name === "PutObjectCommand")
     .every((c) => c.input.Key.startsWith("catalog/v2/")),
 );
-for (const status of [403, 416])
-  assert.equal(
-    (
-      await s3Store(legacy, {
-        send: async () => {
-          throw { $metadata: { httpStatusCode: status } };
-        },
-      }).read(key)
-    ).status,
-    status,
-  );
+// 403 (permission/config failure) is intercepted and thrown as a storage error
+// (callers map it to 503); protocol status like 416 pass through as a normal Response.
+await assert.rejects(
+  s3Store(legacy, {
+    send: async () => {
+      throw { $metadata: { httpStatusCode: 403 } };
+    },
+  }).read(key),
+  /HTTP 403/,
+  "403 must be thrown, not returned as a response",
+);
+assert.equal(
+  (
+    await s3Store(legacy, {
+      send: async () => {
+        throw { $metadata: { httpStatusCode: 416 } };
+      },
+    }).read(key)
+  ).status,
+  416,
+  "416 must pass through as a response",
+);
 const response = await audioResponse(
   { ...legacy, S3_BUCKET: "" },
   key,

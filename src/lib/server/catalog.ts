@@ -45,7 +45,8 @@ export async function readCatalog(
       const p = validatePointer(await current.json());
       key = p.key;
       releaseId = p.releaseId;
-    } else if (current.status !== 404) throw Error("Current unavailable");
+    } else if (current.status !== 404)
+      throw Error("Current unavailable (HTTP " + current.status + ")");
   }
   let r = await store.read(key, { signal });
   if (releaseId && r.status === 404) {

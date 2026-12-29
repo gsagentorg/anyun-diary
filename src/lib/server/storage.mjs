@@ -158,14 +158,19 @@ export function blobStore({
   };
 }
 export function configuredStore(env) {
-  if (env.CATALOG_STORAGE === "s3") return s3Store(env);
-  if (!env.CATALOG_STORAGE || env.CATALOG_STORAGE === "local")
+  const kind = env.CATALOG_STORAGE;
+  if (!kind) throw Error("Missing CATALOG_STORAGE (local | blob | s3)");
+  if (kind === "s3") return s3Store(env);
+  if (kind === "local")
     return localStore(env.CATALOG_LOCAL_DIR || ".publish-cache");
-  if (env.CATALOG_STORAGE === "blob" && env.BLOB_BASE_URL)
+  if (kind === "blob") {
+    if (!env.BLOB_BASE_URL)
+      throw Error("Missing BLOB_BASE_URL (required when CATALOG_STORAGE=blob)");
     return blobStore({
       baseUrl: env.BLOB_BASE_URL,
       token: env.BLOB_READ_WRITE_TOKEN,
       access: env.BLOB_ACCESS || "public",
     });
-  throw Error("Unsupported catalog storage");
+  }
+  throw Error("Unsupported CATALOG_STORAGE (expected local, blob, or s3)");
 }

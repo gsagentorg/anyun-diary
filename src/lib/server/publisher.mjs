@@ -30,7 +30,8 @@ export async function loadPrevious(store) {
   if (r.ok) {
     const p = validatePointer(await r.json());
     const r2 = await store.read(p.key);
-    if (!r2.ok) throw Error("Previous release unavailable");
+    if (!r2.ok)
+      throw Error("Previous release unavailable (HTTP " + r2.status + ")");
     const previous = validateManifest(await r2.json());
     if (previous.revision !== p.releaseId) throw Error("Release mismatch");
     return previous;
@@ -38,10 +39,11 @@ export async function loadPrevious(store) {
   if (r.status === 404) {
     const legacy = await store.read("manifest.json");
     if (legacy.ok) return validateManifest(await legacy.json());
-    if (legacy.status !== 404) throw Error("Previous manifest unavailable");
+    if (legacy.status !== 404)
+      throw Error("Previous manifest unavailable (HTTP " + legacy.status + ")");
     return null;
   }
-  throw Error("Current unavailable");
+  throw Error("Current unavailable (HTTP " + r.status + ")");
 }
 export async function publishMonths(
   audios,
@@ -122,12 +124,14 @@ export async function publishMonths(
   const key = "releases/" + revision + "/manifest.json";
   const existing = await store.read(key);
   if (existing.status === 404) await store.write(key, JSON.stringify(manifest));
-  else if (!existing.ok) throw Error("Release unavailable");
+  else if (!existing.ok)
+    throw Error("Release unavailable (HTTP " + existing.status + ")");
   // The stored release manifest is read back before the pointer moves: an
   // in-memory self-comparison can never fail, so only the object itself proves
   // the release. One small object, never an audio body.
   const stored = await store.read(key);
-  if (!stored.ok) throw Error("Release unavailable");
+  if (!stored.ok)
+    throw Error("Release unavailable (HTTP " + stored.status + ")");
   const verified = validateManifest(await stored.json());
   if (
     verified.revision !== revision ||
@@ -140,7 +144,8 @@ export async function publishMonths(
     key,
   });
   const current = await store.read("current.json");
-  if (!current.ok && current.status !== 404) throw Error("Current unavailable");
+  if (!current.ok && current.status !== 404)
+    throw Error("Current unavailable (HTTP " + current.status + ")");
   if (!current.ok || JSON.stringify(await current.json()) !== pointer)
     await commitPointer(store, pointer);
   return verified;
@@ -158,7 +163,8 @@ async function verifyReferences(
   for (const e of entries) {
     if (only && !only.has(e.key)) continue;
     const r = await store.read(e.key);
-    if (!r.ok) throw Error("Month reference unavailable");
+    if (!r.ok)
+      throw Error("Month reference unavailable (HTTP " + r.status + ")");
     const m = validateMonth(await r.json(), e);
     if (digest(JSON.stringify(m.audios)) !== e.revision)
       throw Error("Month integrity mismatch");
@@ -176,7 +182,7 @@ export async function rollbackRelease(store, releaseId) {
     key: "releases/" + releaseId + "/manifest.json",
   });
   const r = await store.read(p.key);
-  if (!r.ok) throw Error("Release unavailable");
+  if (!r.ok) throw Error("Release unavailable (HTTP " + r.status + ")");
   const m = validateManifest(await r.json());
   if (
     m.revision !== releaseId ||

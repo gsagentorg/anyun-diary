@@ -21,6 +21,16 @@ assert.equal(s3Options(env).clientOptions.endpoint, env.S3_ENDPOINT);
 for (const prefix of ["../escape", "/root", "a//b", "a/./b", "a%2fb"])
   assert.throws(() => s3Options({ ...env, S3_PREFIX: prefix }), /PREFIX/);
 assert.throws(() => configuredStore({ CATALOG_STORAGE: "s3" }), /S3_REGION/);
+assert.throws(() => configuredStore({}), /CATALOG_STORAGE/);
+assert.ok(configuredStore({ CATALOG_STORAGE: "local" }), "local resolves");
+assert.throws(
+  () => configuredStore({ CATALOG_STORAGE: "nope" }),
+  /Unsupported CATALOG_STORAGE/,
+);
+assert.throws(
+  () => configuredStore({ CATALOG_STORAGE: "blob" }),
+  /BLOB_BASE_URL/,
+);
 const objects = new Map(),
   calls = [];
 let failure;
@@ -84,9 +94,15 @@ await assert.rejects(store.read(key, { signal: controller.signal }), {
 await store.remove(key);
 assert.equal((await store.read(key)).status, 404);
 failure = 403;
-assert.equal((await store.read(key)).status, 403);
+await assert.rejects(
+  store.read(key),
+  /S3 read failed \(audio\/[a-f0-9]{64}\.opus, HTTP 403\)/,
+);
 failure = 503;
-await assert.rejects(store.read(key), /S3 read failed/);
+await assert.rejects(
+  store.read(key),
+  /S3 read failed \(audio\/[a-f0-9]{64}\.opus, HTTP 503\)/,
+);
 failure = undefined;
 await store.write(key, "OggSfixture", "audio/ogg");
 const now = Date.now() / 1000,

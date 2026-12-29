@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
 import { configuredStore } from "../src/lib/server/storage.mjs";
+import { loadDotEnv } from "./load-env.mjs";
 import {
   publishMonths,
   loadPrevious,
@@ -77,15 +78,20 @@ const VIDEO_CT = {
   mov: "video/quicktime",
   m4v: "video/x-m4v",
 };
-const MAX_CONCURRENCY = 64;
+// Space-separated ffmpeg arguments for video transcodes; missing or blank is an error.
+export function resolveVideoCodecArgs(
+  value = process.env.PUBLISH_VIDEO_CODEC_ARGS,
+) {
+  if (typeof value !== "string" || !value.trim())
+    throw Error("PUBLISH_VIDEO_CODEC_ARGS must be a non-empty string");
+  return value.trim().split(/\s+/);
+}
 export function resolveConcurrency(value = process.env.PUBLISH_CONCURRENCY) {
   if (value === undefined || value === null || value === "")
-    return Math.max(1, Math.min(MAX_CONCURRENCY, availableParallelism()));
+    return Math.max(1, availableParallelism());
   const parsed = Number(String(value).trim());
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_CONCURRENCY)
-    throw Error(
-      "PUBLISH_CONCURRENCY must be an integer from 1 to " + MAX_CONCURRENCY,
-    );
+  if (!Number.isInteger(parsed) || parsed < 1)
+    throw Error("PUBLISH_CONCURRENCY must be a positive integer");
   return parsed;
 }
 // The cache is per checkout: a shared home-directory cache made two working
@@ -99,7 +105,7 @@ export function resolveCacheDir(value = process.env.PUBLISH_CACHE_DIR) {
   }
   return join(process.cwd(), ".publish-cache");
 }
-async function encoderSignature(executeMedia, includeVideo = false) {
+async function encoderSignature(executeMedia, includeVideo, videoCodecArgs) {
   try {
     const { stdout } = await executeMedia("ffmpeg", ["-version"], {
       maxBuffer: 262144,
@@ -109,7 +115,7 @@ async function encoderSignature(executeMedia, includeVideo = false) {
       .trim();
     if (!version) return null;
     const codecArgs = includeVideo
-      ? [...CODEC_ARGS, ...VIDEO_CODEC_ARGS]
+      ? [...CODEC_ARGS, ...videoCodecArgs]
       : CODEC_ARGS;
     return "ffmpeg " + version + " | " + codecArgs.join(" ");
   } catch {
@@ -267,12 +273,21 @@ export async function prepareAudio(
   for (const a of audios)
     if (!sources[a.id]) throw Error("Missing audio source");
   const isVideo = (a) => a.kind === "video";
+  // Only require the video recipe when a video is actually being transcoded;
+  // audio-only runs must not depend on PUBLISH_VIDEO_CODEC_ARGS.
+  const videoCodecArgs = audios.some(isVideo)
+    ? (options.videoCodecArgs ?? resolveVideoCodecArgs())
+    : VIDEO_CODEC_ARGS;
   const passThrough = (a) =>
     !isVideo(a) && String(sources[a.id]).toLowerCase().endsWith(".opus");
   // Probe the encoder signature once per run, and only when a real transcode is needed.
   const signature = audios.some((a) => !passThrough(a))
     ? options.encoderSignature == null
-      ? await encoderSignature(executeMedia, audios.some(isVideo))
+      ? await encoderSignature(
+          executeMedia,
+          audios.some(isVideo),
+          videoCodecArgs,
+        )
       : options.encoderSignature
     : null;
   if (signature) await mkdir(cacheDir, { recursive: true });
@@ -303,7 +318,7 @@ export async function prepareAudio(
           "error",
           "-i",
           original,
-          ...VIDEO_CODEC_ARGS,
+          ...videoCodecArgs,
           output,
         ]
       : [
@@ -445,6 +460,9 @@ export async function run(args = process.argv.slice(2), env = process.env) {
       now: Date.now() / 1000,
       concurrency: resolveConcurrency(env.PUBLISH_CONCURRENCY),
       cacheDir: resolveCacheDir(env.PUBLISH_CACHE_DIR),
+      videoCodecArgs: audios.some((a) => a.kind === "video")
+        ? resolveVideoCodecArgs(env.PUBLISH_VIDEO_CODEC_ARGS)
+        : undefined,
     };
     const media = await preparePublicationAudio(
       audios,
@@ -466,11 +484,10 @@ export async function run(args = process.argv.slice(2), env = process.env) {
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-)
+) {
+  loadDotEnv();
   run().catch((e) => {
-    console.error("Publication failed:", e?.message ?? String(e));
-    console.error(
-      "Verify source inputs and storage configuration. Re-read manifest before retrying an uncertain write.",
-    );
+    console.error(e);
     process.exitCode = 1;
   });
+}

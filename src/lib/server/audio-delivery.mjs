@@ -46,7 +46,8 @@ export async function resolveAudioDelivery(
   { now = Date.now, signS3 = getSignedUrl, s3Client, blobSdk } = {},
 ) {
   audioKey(key);
-  const kind = env.CATALOG_STORAGE || "local";
+  const kind = env.CATALOG_STORAGE;
+  if (!kind) throw Error("Missing CATALOG_STORAGE (local | blob | s3)");
   if (kind === "local") return null;
   const ttl = Number(
     env.AUDIO_URL_TTL_SECONDS ??

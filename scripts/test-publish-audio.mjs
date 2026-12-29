@@ -383,9 +383,10 @@ test("opus inputs bypass both ffmpeg and the cache", async () => {
 });
 
 test("invalid concurrency values are rejected", () => {
-  for (const value of ["0", "65", "2.5", "abc", "-1"])
-    assert.throws(() => resolveConcurrency(value), /1 to 64/);
+  for (const value of ["0", "2.5", "abc", "-1"])
+    assert.throws(() => resolveConcurrency(value), /positive integer/);
   assert.equal(resolveConcurrency("4"), 4);
+  assert.equal(resolveConcurrency("256"), 256);
   assert.equal(resolveCacheDir("/tmp/explicit-cache"), "/tmp/explicit-cache");
 });
 

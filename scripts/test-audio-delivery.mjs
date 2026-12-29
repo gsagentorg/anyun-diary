@@ -135,7 +135,7 @@ for (const [range, status, body] of [
   ["bytes=0-1,4-5", 416, ""],
 ]) {
   const r = await audioResponse(
-    {},
+    { CATALOG_STORAGE: "local" },
     key,
     new Request("https://example.invalid", { headers: { range } }),
     { store },
@@ -145,6 +145,19 @@ for (const [range, status, body] of [
   if (status === 416)
     assert.equal(r.headers.get("content-range"), "bytes */10");
 }
+// Missing CATALOG_STORAGE is a configuration error: resolve rejects and the
+// audio route maps it to 503 instead of silently falling back to local.
+await assert.rejects(resolveAudioDelivery({}, key), /CATALOG_STORAGE/);
+const readsBefore = reads;
+assert.equal(
+  (
+    await audioResponse({}, key, new Request("https://example.invalid"), {
+      store,
+    })
+  ).status,
+  503,
+);
+assert.equal(reads, readsBefore, "missing storage config must not read bytes");
 const objectRanges = [];
 const object = createServer((req, res) => {
   objectRanges.push(req.headers.range);

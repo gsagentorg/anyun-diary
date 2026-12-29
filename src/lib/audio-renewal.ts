@@ -245,9 +245,19 @@ export function attachAudioRenewal(
     intent = false;
     pause();
   };
+  // 无可播源时快速失败：如果对空 src 元素调 play() 将不报错、不触发事件，promise 永远 pending，导致 UI 无限转圈
+  const NO_SOURCE = "没有可播放的媒体源，请重新选播";
   a.play = () => {
+    if (!stable) {
+      stable = stableSource();
+      if (!stable) {
+        intent = false;
+        fail(NO_SOURCE);
+        return Promise.reject(Error(NO_SOURCE));
+      }
+    }
     intent = true;
-    if (!stable || (resolved && !expired() && !pending)) return play();
+    if (resolved && !expired() && !pending) return play();
     const version = epoch,
       id = identity();
     return renew()

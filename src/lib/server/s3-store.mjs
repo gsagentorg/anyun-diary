@@ -113,6 +113,21 @@ export function createS3Store(
     Bucket: options.bucket,
     Key: s3ObjectKey(options, validKey(key)),
   });
+  const failure = (op, key, e) => {
+    const status = e?.$metadata?.httpStatusCode;
+    return new Error(
+      "S3 " +
+        op +
+        " failed (" +
+        key +
+        (status ? ", HTTP " + status : "") +
+        "): " +
+        (e?.name ?? "Error") +
+        ": " +
+        (e?.message ?? "unknown"),
+      { cause: e },
+    );
+  };
   return {
     async read(key, { signal, range } = {}) {
       signal?.throwIfAborted();
@@ -150,10 +165,14 @@ export function createS3Store(
       } catch (e) {
         if (signal?.aborted) signal.throwIfAborted();
         const status = e.$metadata?.httpStatusCode;
+        // 404 (missing/first publish) and 416 (range not satisfiable) are valid protocol
+        // answers passed through as responses. Everything else (like 403) is a
+        // server-side storage failure and must throw so callers map it to 503 instead of
+        // surfacing S3 permission/config errors as client-facing statuses.
         if (status === 404 || e.name === "NoSuchKey")
           return new Response(null, { status: 404 });
-        if ([403, 416].includes(status)) return new Response(null, { status });
-        throw Error("S3 read failed");
+        if (status === 416) return new Response(null, { status });
+        throw failure("read", key, e);
       }
     },
     // Returns the PutObject response fields so the publisher can verify the write
@@ -181,13 +200,7 @@ export function createS3Store(
         const value = await client.send(new PutObjectCommand(params));
         return { ETag: value?.ETag, ContentLength: value?.ContentLength };
       } catch (e) {
-        throw new Error(
-          "S3 write failed: " +
-            (e?.name ?? "Error") +
-            ": " +
-            (e?.message ?? "unknown"),
-          { cause: e },
-        );
+        throw failure("write", key, e);
       }
     },
     async head(key) {
@@ -198,14 +211,14 @@ export function createS3Store(
         const status = e.$metadata?.httpStatusCode;
         if (status === 404 || e.name === "NoSuchKey" || e.name === "NotFound")
           return null;
-        throw Error("S3 head failed");
+        throw failure("head", key, e);
       }
     },
     async remove(key) {
       try {
         await client.send(new DeleteObjectCommand(object(key)));
-      } catch {
-        throw Error("S3 remove failed");
+      } catch (e) {
+        throw failure("remove", key, e);
       }
     },
   };

@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configuredStore } from "../src/lib/server/storage.mjs";
+import { loadDotEnv } from "./load-env.mjs";
 import { BRAND_CONTENT_TYPES, brandKey } from "../src/lib/server/brand.mjs";
 
 const MAGIC = {
@@ -89,7 +90,8 @@ export async function run(args = process.argv.slice(2), env = process.env) {
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-)
+) {
+  loadDotEnv();
   run().catch((error) => {
     const message = error instanceof Error ? error.message : "";
     console.error(
@@ -100,3 +102,4 @@ if (
     );
     process.exitCode = 1;
   });
+}

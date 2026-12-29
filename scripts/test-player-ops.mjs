@@ -91,7 +91,7 @@ const {
 const audio = (i) => ({
   id: "ops-audio-" + i,
   file: "ops-" + i + ".opus",
-  opus: "audio/ops-" + i + ".opus",
+  opus: "https://example.invalid/ops-" + i + ".opus",
   title: "Ops fixture " + i,
   startAt: 1794000000 + i * 60,
   duration: 120,
@@ -220,8 +220,12 @@ reset();
 setPlayMode("repeat-one");
 const cur = player.track;
 const playBefore = getAudio().plays;
+// The current track's media is loaded when it naturally ends (empty-src play fails fast).
+getAudio().src = cur.audio.opus;
 getAudio().currentTime = 118;
 onTrackEnded();
+// play() goes through audio-renewal (async renew) when the source is not yet resolved.
+await new Promise((resolve) => setTimeout(resolve, 20));
 ok(player.track === cur && player.pos === 1, "repeat-one keeps current track");
 ok(getAudio().currentTime === 0, "repeat-one rewinds to start");
 ok(getAudio().plays === playBefore + 1, "repeat-one calls play again");
@@ -283,6 +287,8 @@ forceMode("random");
 const naturalTail = player.pos;
 const playsBeforeNatural = getAudio().plays;
 onTrackEnded();
+// play() goes through audio-renewal (async renew) when the source is not yet resolved.
+await new Promise((resolve) => setTimeout(resolve, 20));
 ok(
   player.pos !== naturalTail,
   "shuffle at tail: natural completion picks another track",

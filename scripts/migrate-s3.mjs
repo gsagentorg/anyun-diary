@@ -54,6 +54,7 @@ import {
   validateMonth,
   validatePointer,
 } from "../src/lib/catalog-schema.js";
+import { loadDotEnv } from "./load-env.mjs";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const MONTH_KEY = /^months\/\d{4}-(?:0[1-9]|1[0-2])\/[a-f0-9]{64}\.json$/;
@@ -1002,7 +1003,9 @@ export function sourceFromEnv(
       fetcher: httpFetcher ?? fetch,
       timeoutMs,
     });
-  const storage = env.CATALOG_STORAGE ?? "local";
+  const storage = env.CATALOG_STORAGE;
+  if (!storage)
+    throw Error("Missing CATALOG_STORAGE (s3 | local) or SOURCE_AUDIO_BASE");
   if (storage === "local") {
     const root = env.CATALOG_LOCAL_DIR || ".publish-cache";
     return createLocalSource({ root, store: configuredStore(env) });
@@ -1832,6 +1835,7 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
+  loadDotEnv();
   run().catch((error) => {
     console.error(`S3 migration failed: ${error?.message ?? "unknown error"}`);
     process.exitCode = 1;

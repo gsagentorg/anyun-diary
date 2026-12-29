@@ -8,8 +8,8 @@
 
 | 形态 | 构建 | 运行时基址 | 更新图片要做什么 |
 | --- | --- | --- | --- |
-| Web（adapter-node / adapter-vercel） | 普通 `npm run build` | ① `PUBLIC_BRAND_BASE`（**服务端运行时环境变量**，改完重启进程即可）② 未设置时同源 `/brand/` | 对 ① 只替换 CDN/对象存储里的图片；对 ② 跑 `npm run brand:publish` 写入存储。都不需要重新构建或部署应用代码。 |
-| Capacitor（adapter-static，`cap/`） | `DEPLOY_TARGET=capacitor npm run build` | `PUBLIC_BRAND_BASE` 在静态构建时被内联进 `/_app/env.js`，上架后不能改；App 内实际走用户配置的数据后端：`<backend>/brand/` | 替换后端存储里的 `brand/` 图片即可，App 不需要重新打包；换后端地址在 App 的设置 sheet 里完成。 |
+| Web（adapter-node / adapter-vercel） | 普通 `pnpm run build` | ① `PUBLIC_BRAND_BASE`（**服务端运行时环境变量**，改完重启进程即可）② 未设置时同源 `/brand/` | 对 ① 只替换 CDN/对象存储里的图片；对 ② 跑 `pnpm run brand:publish` 写入存储。都不需要重新构建或部署应用代码。 |
+| Capacitor（adapter-static，`cap/`） | `DEPLOY_TARGET=capacitor pnpm run build` | `PUBLIC_BRAND_BASE` 在静态构建时被内联进 `/_app/env.js`，上架后不能改；App 内实际走用户配置的数据后端：`<backend>/brand/` | 替换后端存储里的 `brand/` 图片即可，App 不需要重新打包；换后端地址在 App 的设置 sheet 里完成。 |
 
 要点：
 
@@ -22,19 +22,19 @@
 
 - 仓库只保留 `assets/brand/cover.jpg` 作为封面兜底/发布输入（git 跟踪）。
 - **头像主图不再入库**。`assets/brand/avatar.png` 已删除；需要时由构建机按权威源抓取到 `.cache/brand/avatar.png`（gitignore）。
-- `static/` 下没有任何品牌图；`npm run build` 的产物（`build/client`、`cap/`）里也不会有。
+- `static/` 下没有任何品牌图；`pnpm run build` 的产物（`build/client`、`cap/`）里也不会有。
 - `static/design-variants.html` 是开发用的配色选型文档页，不是品牌资产，保持原样、不参与品牌图发布。
 
 ## iOS AppIcon（bundle 内容）
 
 - AppIcon 不是运行时图片：iOS 要求 1024×1024 无透明 RGB PNG 在 app bundle 内，不能从网络动态替换；`setAlternateIconName` 也只能切换已打包的 alternate icon，新增图案仍需重新发版。
-- `npm run icons` 的流程：
+- `pnpm run icons` 的流程：
   1. 用 `PUBLIC_LIVE_ROOM_ID`（或 `BRAND_AVATAR_URL`）解析权威主播头像；
   2. 抓取头像**原图**，由 sharp 居中缩放/裁切并去 alpha，归一为 **1024×1024 RGB PNG**（B 站源图常为 512，CDN 的 `@1024w` 处理参数不会放大，故不依赖 CDN 缩放）；
   3. 写入 gitignore 的 `.cache/brand/avatar.png`，再复制到 `ios/.../AppIcon-512@2x.png`。
-- **乐观缓存**：缓存有效时不联网（本地/离线构建可用）；缓存缺失才抓取；`BRAND_ICON_REFRESH=1` 强制刷新，但抓取失败仍回退到有效缓存。没有缓存又没有 `PUBLIC_LIVE_ROOM_ID` / `BRAND_AVATAR_URL` 时 `npm run icons` 明确失败，不会悄悄用过时副本。
-- 构建前置按目标分流：普通 Web 构建不跑图标；`DEPLOY_TARGET=capacitor` 的构建会自动执行 `npm run icons`（也可显式单独运行）。发布机需有房间号或有效缓存。
-- 缓存清理：`npm run clean` 删除 `build/`、`cap/`、`.svelte-kit/`、`.cache/`（含头像缓存）、`.publish-cache/` 与 `static/native-lyrics.json`；源文件与 `node_modules` 不受影响。
+- **乐观缓存**：缓存有效时不联网（本地/离线构建可用）；缓存缺失才抓取；`BRAND_ICON_REFRESH=1` 强制刷新，但抓取失败仍回退到有效缓存。没有缓存又没有 `PUBLIC_LIVE_ROOM_ID` / `BRAND_AVATAR_URL` 时 `pnpm run icons` 明确失败，不会悄悄用过时副本。
+- 构建前置按目标分流：普通 Web 构建不跑图标；`DEPLOY_TARGET=capacitor` 的构建会自动执行 `pnpm run icons`（也可显式单独运行）。发布机需有房间号或有效缓存。
+- 缓存清理：`pnpm run clean` 删除 `build/`、`cap/`、`.svelte-kit/`、`.cache/`（含头像缓存）、`.publish-cache/` 与 `static/native-lyrics.json`；源文件与 `node_modules` 不受影响。
 
 ## 基址解析（优先级从高到低）
 
@@ -63,9 +63,9 @@
 # 默认：头像读 .cache/brand/avatar.png，封面读 assets/brand/cover.jpg
 # brand:publish 会先 best-effort 同步头像缓存（强制抓权威源，失败回退已有缓存），再
 # 写入当前环境配置的存储（CATALOG_STORAGE=local|blob|s3）。无缓存且抓不到时由文件层报错。
-npm run brand:publish
+pnpm run brand:publish
 # 指定其他目录（目录内需同时有 avatar.png 与 cover.jpg，不触发自动同步）
-npm run brand:publish -- --dir /path/to/brand
+pnpm run brand:publish -- --dir /path/to/brand
 ```
 
 - 键固定为 `brand/avatar.png`、`brand/cover.jpg`；S3 下即 `<S3_PREFIX>/brand/...`，dev 环境（S3_PREFIX 为空）落在桶根 `brand/` 前缀。
@@ -80,8 +80,8 @@ npm run brand:publish -- --dir /path/to/brand
 
 ## 验证
 
-- `npm run test:brand`：基址优先级与规范化、URL 拼接与文件名白名单、重试一次后降级、存储键白名单、发布/复读/幂等/非法字节；同时跑 `test-app-icon-source`（CDN 1024 PNG 转换、乐观缓存、刷新失败回退、无效图拒绝）。
-- `npm run test:brand:cors`（需 Chromium + `ws`）：真正的跨源回归。脚本自己起页面源与图片源（图片源**不返回** `Access-Control-Allow-Origin`），验证：
+- `pnpm run test:brand`：基址优先级与规范化、URL 拼接与文件名白名单、重试一次后降级、存储键白名单、发布/复读/幂等/非法字节；同时跑 `test-app-icon-source`（CDN 1024 PNG 转换、乐观缓存、刷新失败回退、无效图拒绝）。
+- `pnpm run test:brand:cors`（需 Chromium + `ws`）：真正的跨源回归。脚本自己起页面源与图片源（图片源**不返回** `Access-Control-Allow-Origin`），验证：
   - 两张图都从 `PUBLIC_BRAND_BASE` 指定的独立源解码渲染，`src` 的 origin 等于图片源、`<img>` 不带 `crossorigin`；
   - 只替换图片源字节、同一份 `build/` 与同一个应用进程下重新加载即生效；
   - 图片源 404 时两张图都降级为占位，每张最多两次请求、占位后不再请求；
@@ -92,9 +92,9 @@ npm run brand:publish -- --dir /path/to/brand
   ```bash
   CHROMIUM_PATH=/path/to/chrome \
   WS_MODULE=file:///path/to/ws/index.js \
-  npm run test:brand:cors
+  pnpm run test:brand:cors
   ```
 
   脚本默认先以 `PUBLIC_LIVE_ROOM_ID=1` 构建（封面所在的直播间区块是构建期开关）；`BRAND_TEST_SKIP_BUILD=1` 可复用现有 `build/`。
-- `npm run test:heatmap`：热力域计算（见下）。
+- `pnpm run test:heatmap`：热力域计算（见下）。
 - 浏览器实测（需 Chromium + `ws`）：`CHROMIUM_PATH=... WS_MODULE=... node scripts/test-brand-heatmap-browser.mjs`，截图落在 agent artifacts 目录。用原生 CDP 而非 playwright（本机 playwright-core 副本的 selector 引擎在实测中不可用）。

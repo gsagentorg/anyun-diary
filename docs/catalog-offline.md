@@ -17,6 +17,6 @@ The application restores its last validated catalog independently of the current
 
 ## Validation
 
-Run npm run test:catalog-offline for persistence, cold module restart, corruption, backend isolation including base paths, generation ownership, quotas, LRU, full-revision pointer failure, and same-revision preservation.
+Run pnpm run test:catalog-offline for persistence, cold module restart, corruption, backend isolation including base paths, generation ownership, quotas, LRU, full-revision pointer failure, and same-revision preservation.
 
-After a Node build, npm run test:offline-app-browser closes the online tab and opens a fresh offline tab, asserting restored shell, month content, and actual Blob-source playback. The test uses a temporary loopback server and synthetic catalog/audio only. Supply already installed Chromium/playwright-core through CHROMIUM_PATH and PLAYWRIGHT_MODULE; it does not install software or contact production storage.
+After a Node build, pnpm run test:offline-app-browser closes the online tab and opens a fresh offline tab, asserting restored shell, month content, and actual Blob-source playback. The test uses a temporary loopback server and synthetic catalog/audio only. Supply already installed Chromium/playwright-core through CHROMIUM_PATH and PLAYWRIGHT_MODULE; it does not install software or contact production storage.

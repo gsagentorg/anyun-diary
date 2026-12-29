@@ -137,7 +137,7 @@ node --env-file=/YOUR-ENV-FILE-HERE scripts/migrate-s3.mjs --window-days 0 --mon
 源端在迁移中始终未被修改，回滚不需要"恢复数据"：
 
 1. **应用回滚**：把应用环境变量改回旧组合（`PUBLIC_AUDIO_*`/存储配置），重新部署即可。
-2. **目标端指针回滚**：若目标已有旧 `current.json`，单对象覆盖写回，或用 `npm run data:rollback -- YOUR-RELEASE-HASH-HERE`（需与目标一致的写环境，只切指针不删对象）。
+2. **目标端指针回滚**：若目标已有旧 `current.json`，单对象覆盖写回，或用 `pnpm run data:rollback -- YOUR-RELEASE-HASH-HERE`（需与目标一致的写环境，只切指针不删对象）。
 3. 迁移失败时不写 `current.json`，中断本身不会污染目标目录。
 
 ## 8. 排查
@@ -156,7 +156,7 @@ node --env-file=/YOUR-ENV-FILE-HERE scripts/migrate-s3.mjs --window-days 0 --mon
 ## 9. 本地验证
 
 ```bash
-npm run test:migrate-s3
+pnpm run test:migrate-s3
 ```
 
 覆盖：`TARGET_S3_*`/`AUDIO_S3_*` 映射（含 B2 自定义 endpoint 与 path-style）、HTTP mock 源（`/api/current`、`/api/catalog` 含 available 翻转、release 钉住、`/api/audio` 307+Range）、HEAD 探长与 Range 回退、完整 v2 对象集与指针最后写、窗口/月裁剪重算 revision、**默认为发布管线内建的自动回收**（滚动窗口第二次运行自动删窗口外月块/音频/旧 release、`deleted`/`deletedBytes` 统计、先列全量再删、非受管键保留、指针失败零删除、`--no-prune` 零删除）、已存在跳过（无内容读取且零缓存下载）、`--verify-full` 全文摘要比对（目标与缓存文件流式摘要，无二次源下载）与差异拒绝、源/目标 429 均不自动重试、源超时、release 中途变更检测、Blob 目标全量写入与二次跳过、Blob prune（含 stale 受管键删除与外来键保留）、显式 `--prune` 接受、同地址拒绝、HEAD 被拒时 Range 探长降级、音频临时目录缓存全生命周期（`.part`→改名、流式上传、断点复用、损坏重下、失败/退出清理、磁盘不足拒绝与 `--cache-dir`/`MIGRATE_CACHE_DIR` 参数校验）。全部为本地 HTTP mock 与内存 fake（S3/Blob），不访问真实 B2/Blob，不使用真实凭据。

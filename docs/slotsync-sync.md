@@ -34,4 +34,4 @@
 ## 依赖与测试
 
 - `slotsyncjs` 目前通过 `vendor/slotsyncjs` 本地打包引入（上游 `slot-sync/slotsync` 提交 `1bb4b15` 的 `sdk/slotsyncjs` 构建产物，npm 发布 PR #7 尚未合并）。发布后把根 `package.json` 改为 npm 包即可删除 vendor 目录。
-- `npm run test:slotsync`：payload 模型、远端优先恢复、单写者、进度匹配、心跳、失败保留待同步标记，以及播放器侧暂停恢复/引用往返/歌词补齐/触发钩子。
+- `pnpm run test:slotsync`：payload 模型、远端优先恢复、单写者、进度匹配、心跳、失败保留待同步标记，以及播放器侧暂停恢复/引用往返/歌词补齐/触发钩子。

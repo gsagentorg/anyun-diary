@@ -5,8 +5,8 @@
 ## 构建
 
 ```sh
-npm ci
-DEPLOY_TARGET=capacitor npm run build
+pnpm install --frozen-lockfile
+DEPLOY_TARGET=capacitor pnpm run build
 npx cap sync ios
 npx cap open ios
 ```
@@ -33,7 +33,7 @@ npx cap open ios
 6. 验证随机去重、上一首/下一首历史回退、睡眠渐弱和播完即停。
 7. 重载页面仍保持当前原生播放；结束进程重开后恢复队列及进度并保持暂停。
 
-自动验证：`npm test` 包括原有网页回归与桥接的命令顺序、旧回调过滤、后台切歌状态同步、前台对账、定位及错误恢复。iPhone 目标已编译通过；后台连续跨曲、睡眠渐弱及系统交互仍需按上述步骤真机验收。
+自动验证：`pnpm test` 包括原有网页回归与桥接的命令顺序、旧回调过滤、后台切歌状态同步、前台对账、定位及错误恢复。iPhone 目标已编译通过；后台连续跨曲、睡眠渐弱及系统交互仍需按上述步骤真机验收。
 
 ## 睡眠与渐弱回归
 

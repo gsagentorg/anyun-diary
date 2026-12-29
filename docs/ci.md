@@ -12,7 +12,7 @@ different triggers (e.g. `ios/**` path filters) or a different cadence.
 
 ## `linux` — `ubuntu-latest`
 
-`npm ci` → `npm run check` → `npm test` (the full 24-step chain).
+`pnpm install --frozen-lockfile` → `pnpm run check` → `pnpm test` (the full 24-step chain).
 
 Every step is self-contained: browsers, S3 and network are replaced by fixtures and
 mocks, so no secrets or services are needed.
@@ -28,9 +28,9 @@ execute Swift on macOS. On Linux they print `SKIP: ... UNVERIFIED` and check sou
 contracts only. `--require-swift` makes a missing toolchain exit non-zero, so this job
 is a real release gate rather than a silent pass.
 
-Steps: `npm ci` → `xcrun --find swiftc` → pin `SDKROOT` (`xcrun --sdk macosx
---show-sdk-path`) → `npm run check` →
-`npm run test:native-offline:required` → `npm run test:runtime-lyrics:required` →
+Steps: `pnpm install --frozen-lockfile` → `xcrun --find swiftc` → pin `SDKROOT` (`xcrun --sdk macosx
+--show-sdk-path`) → `pnpm run check` →
+`pnpm run test:native-offline:required` → `pnpm run test:runtime-lyrics:required` →
 the orphaned `scripts/test-native-retry.swift` compiled and run directly.
 
 `SDKROOT` is exported to `$GITHUB_ENV` because the wrappers spawn `swiftc`

@@ -4,15 +4,15 @@
 
 ## 开发与验证
 
-Node 22，按 package-lock.json 使用 `npm ci`。
+Node 22，按 pnpm-lock.yaml 使用 `pnpm install --frozen-lockfile`。
 
 ```sh
-npm run dev
-npm test
-npm run check
-npm run build
-DEPLOY_TARGET=vercel npm run build
-DEPLOY_TARGET=capacitor npm run build
+pnpm run dev
+pnpm test
+pnpm run check
+pnpm run build
+DEPLOY_TARGET=vercel pnpm run build
+DEPLOY_TARGET=capacitor pnpm run build
 ```
 
 构建不发布数据、不访问对象存储。Capacitor 构建仅验证网页壳，不替代 Xcode 编译与真机后台/锁屏验收。保留原生睡眠定时器。
@@ -80,16 +80,16 @@ SvelteKit 2（Svelte 5 runes）+ Vite 7 + Tailwind CSS 4 + lucide-svelte；支�
 ## 部署到 Vercel / 自托管
 
 1. Vercel 导入仓库，Framework Preset 选择 SvelteKit，根目录为仓库根。
-2. Node 22.x，安装 npm ci、构建 npm run build，输出目录保持框架默认，不手填 build。
+2. Node 22.x，安装 pnpm install --frozen-lockfile、构建 pnpm run build，输出目录保持框架默认，不手填 build。
 3. VERCEL=1 自动选择 adapter-vercel，或显式 DEPLOY_TARGET=vercel；本地/MCSM 默认 adapter-node，可显式 DEPLOY_TARGET=node。
 4. 按 .env.example 配置持久化后端和查询月份上限；真实配置只放部署环境。可选 PUBLIC_LIVE_ROOM_ID 配置直播区块。
 5. Vercel 产物为 .vercel/output/；adapter-node 由部署平台运行构建产物。音频路由需支持 Range，发布数据与应用构建分离。
 
-本地 npm run dev；生产先 npm run build，再由已有服务管理器发布。端口、域名、隧道及具体 unit 属私有部署配置，不在此固化。不要照抄旧 RUNBOOK 的数据命令，不在测试时重启服务或发布真实存储。
+本地 pnpm run dev；生产先 pnpm run build，再由已有服务管理器发布。端口、域名、隧道及具体 unit 属私有部署配置，不在此固化。不要照抄旧 RUNBOOK 的数据命令，不在测试时重启服务或发布真实存储。
 
 ## iOS App（Capacitor）
 
-静态网页壳不携带服务端：先 DEPLOY_TARGET=capacitor npm run build，再 npx cap sync ios。
+静态网页壳不携带服务端：先 DEPLOY_TARGET=capacitor pnpm run build，再 npx cap sync ios。
 
 - 现代 iOS WebKit 可解码 Opus；原生 AVPlayer 接入与真机验收参考 [iOS 原生播放器验收](docs/ios-opus-test.md)，历史验收不等于本轮验证。
 - 首次填写 HTTPS 后端基础地址，保存在 localStorage。App 使用后端 /api/catalog、/api/month/[id]、/api/search 与 /api/audio/ 路由，不请求静态壳自身的数据端点。后端设置可切换并重新加载。
@@ -128,5 +128,5 @@ systemctl --user status anyun-diary-frpc.service   # frpc（独立配置/凭据�
 
 品牌图不是静态资源：默认由 `/api/live` 返回直播间的权威封面/主播头像 URL，页面 `<img>` 直连（`referrerpolicy="no-referrer"`，绕开图片 CDN 的 Referer 防盗链）；接口不可用时才回落到 `PUBLIC_BRAND_BASE` > 数据后端同源 `/brand/` > 同源 `/brand/`。`assets/brand/` 只保留 `cover.jpg` 作为兜底输入；头像主图不入库。加载失败重试一次后降级为占位。
 Web 的 `PUBLIC_BRAND_BASE` 是运行时环境变量；Capacitor 静态包里它被构建期内联，App 内实际跟随用户配置的数据后端（`<backend>/brand/`），配置后端后无需重装即可换图。
-`npm run brand:publish` 只用于兜底副本；`static/` 与构建产物里没有品牌图。跨源回归用 `npm run test:brand:cors`（需 Chromium + `ws`）。详见 [品牌图](docs/brand-assets.md)。
-iOS AppIcon 是 bundle 内容，不能在运行时替换；`npm run icons` 会抓权威主播头像原图，用 sharp 归一为 1024×1024 RGB PNG 存到 gitignore 的 `.cache/brand/avatar.png`，再同步到 `ios/.../AppIcon-512@2x.png`（B 站源图常为 512，CDN 不会放大，故本地缩放）。缓存有效时不联网，`BRAND_ICON_REFRESH=1` 才强制刷新；Web 构建不跑图标，`DEPLOY_TARGET=capacitor` 的构建会自动抓取/复用缓存生成 AppIcon（也可显式 `npm run icons`）。
+`pnpm run brand:publish` 只用于兜底副本；`static/` 与构建产物里没有品牌图。跨源回归用 `pnpm run test:brand:cors`（需 Chromium + `ws`）。详见 [品牌图](docs/brand-assets.md)。
+iOS AppIcon 是 bundle 内容，不能在运行时替换；`pnpm run icons` 会抓权威主播头像原图，用 sharp 归一为 1024×1024 RGB PNG 存到 gitignore 的 `.cache/brand/avatar.png`，再同步到 `ios/.../AppIcon-512@2x.png`（B 站源图常为 512，CDN 不会放大，故本地缩放）。缓存有效时不联网，`BRAND_ICON_REFRESH=1` 才强制刷新；Web 构建不跑图标，`DEPLOY_TARGET=capacitor` 的构建会自动抓取/复用缓存生成 AppIcon（也可显式 `pnpm run icons`）。

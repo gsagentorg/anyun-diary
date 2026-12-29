@@ -13,7 +13,7 @@
  * 运行（本机）：
  *   CHROMIUM_PATH=/home/user/.local/opt/chrome-linux64/chrome \
  *   WS_MODULE=file:///home/user/.openclaw/extensions/systemone/node_modules/ws/index.js \
- *   npm run test:brand:cors
+ *   pnpm run test:brand:cors
  *
  * 脚本默认先以 PUBLIC_LIVE_ROOM_ID=1 构建（封面在直播间区块里，构建期开关）；
  * 设 BRAND_TEST_SKIP_BUILD=1 可复用现有 build/（前提是同样带 PUBLIC_LIVE_ROOM_ID=1）。
@@ -160,7 +160,7 @@ const imageOrigin = "http://127.0.0.1:" + imageServer.address().port;
 
 // ---------- 构建 ----------
 if (process.env.BRAND_TEST_SKIP_BUILD !== "1") {
-  const build = spawnSync("npm", ["run", "build"], {
+  const build = spawnSync("pnpm", ["run", "build"], {
     cwd: root,
     env: { ...process.env, PUBLIC_LIVE_ROOM_ID: "1" },
     encoding: "utf8",
@@ -168,7 +168,7 @@ if (process.env.BRAND_TEST_SKIP_BUILD !== "1") {
   if (build.status !== 0) {
     process.stderr.write(build.stdout ?? "");
     process.stderr.write(build.stderr ?? "");
-    throw new Error("npm run build failed (needed for the app fixture)");
+    throw new Error("pnpm run build failed (needed for the app fixture)");
   }
 }
 const handlerPath = join(root, "build", "handler.js");

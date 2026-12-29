@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check",
-    "test": "npm run test:offline-availability && npm run test:runtime-lyrics && npm run test:web-offline && npm run test:catalog-offline && npm run test:background-recovery && npm run test:months && npm run test:catalog && npm run test:lyrics && npm run test:playlist && npm run test:shuffle && npm run test:lane-scale && npm run test:session && npm run test:slotsync && npm run test:sleep && npm run test:sleep-custom && npm run test:player-ops && npm run test:native-cache && npm run test:ios-cache && npm run test:native-offline && npm run test:native-audio && npm run test:brand && npm run test:heatmap && npm run test:architecture && npm run test:interactions && npm run test:migrate-s3 && node scripts/test-queue-budget.mjs && npm run test:publish-audio",
+    "test": "pnpm run test:offline-availability && pnpm run test:runtime-lyrics && pnpm run test:web-offline && pnpm run test:catalog-offline && pnpm run test:background-recovery && pnpm run test:months && pnpm run test:catalog && pnpm run test:lyrics && pnpm run test:playlist && pnpm run test:shuffle && pnpm run test:lane-scale && pnpm run test:session && pnpm run test:slotsync && pnpm run test:sleep && pnpm run test:sleep-custom && pnpm run test:player-ops && pnpm run test:native-cache && pnpm run test:ios-cache && pnpm run test:native-offline && pnpm run test:native-audio && pnpm run test:brand && pnpm run test:heatmap && pnpm run test:architecture && pnpm run test:interactions && pnpm run test:migrate-s3 && node scripts/test-queue-budget.mjs && pnpm run test:publish-audio",
     "test:lyrics": "vite-node scripts/test-lyrics.mjs && vite-node scripts/test-lyrics-follow.mjs",
     "test:playlist": "vite-node scripts/test-playlist.mjs",
     "test:shuffle": "vite-node scripts/test-shuffle.mjs",
@@ -36,7 +36,7 @@
     "test:heatmap": "vite-node scripts/test-heatmap-domain.mjs",
     "test:background-recovery": "vite-node scripts/test-background-recovery.mjs",
     "test:months": "node --test src/lib/month-supply.test.js src/lib/month-cache.test.js src/lib/release-supply.test.js",
-    "test:catalog": "npm run test:s3 && vite-node scripts/test-audio-renewal.mjs && vite-node scripts/test-audio-renewal-empty-source.mjs && node scripts/test-audio-delivery.mjs && vite-node scripts/test-s3-application.mjs && python3 scripts/test_derive_catalog.py && node scripts/test-month-storage.mjs && vite-node scripts/test-month-search.mjs",
+    "test:catalog": "pnpm run test:s3 && vite-node scripts/test-audio-renewal.mjs && vite-node scripts/test-audio-renewal-empty-source.mjs && node scripts/test-audio-delivery.mjs && vite-node scripts/test-s3-application.mjs && python3 scripts/test_derive_catalog.py && node scripts/test-month-storage.mjs && vite-node scripts/test-month-search.mjs",
     "test:interactions": "node scripts/test-interactions.mjs",
     "data:migrate-s3": "node scripts/migrate-s3.mjs",
     "test:migrate-s3": "node scripts/test-migrate-s3.mjs",
@@ -76,11 +76,12 @@
     "@capacitor/cli": "^8.6.0",
     "@capacitor/core": "^8.6.0",
     "@capacitor/ios": "^8.6.0",
+    "@slot-sync/slotsyncjs": "0.1.0-alpha.0",
     "@vercel/analytics": "^2.0.1",
     "bits-ui": "^2.5.0",
-    "lucide-svelte": "^0.545.0",
-    "slotsyncjs": "file:vendor/slotsyncjs"
+    "lucide-svelte": "^0.545.0"
   },
+  "packageManager": "pnpm@12.21.0",
   "allowScripts": {
     "esbuild@0.28.2": true
   },

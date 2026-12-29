@@ -17,9 +17,9 @@ Linux evidence (not Swift execution):
 - node scripts/test-native-offline.mjs — 119 source contracts, plus the 12 native sleep source contracts; explicit macOS Swift/WebKit SKIP (rerun after the P2 probe changes).
 - node scripts/test-native-offline.mjs --require-swift — exit 1 on this Linux host, with explicit native sleep Swift SKIP and the required gate failure. No Swift behavior pass is claimed.
 - node scripts/test-ios-cache.mjs — 142 source contracts.
-- npm run test:native-cache — 59 checks.
-- npm run test:sleep — 162 checks.
-- npm run test:native-audio — serialization/recovery/reconciliation and AVPlayer cache source wiring pass.
+- pnpm run test:native-cache — 59 checks.
+- pnpm run test:sleep — 162 checks.
+- pnpm run test:native-audio — serialization/recovery/reconciliation and AVPlayer cache source wiring pass.
 - node --check on both new/changed .mjs gates; git diff --check clean.
 
 On macOS, run:

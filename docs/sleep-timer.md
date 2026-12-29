@@ -55,10 +55,10 @@ Web Audio 不可用时，验证媒体 `volume` 是否可写后采用兼容模式
 ## 自动检查
 
 ```sh
-npm run check
+pnpm run check
 npx vite-node scripts/test-sleep.mjs
 npx vite-node scripts/test-session.mjs
-NODE_OPTIONS=--max-old-space-size=1200 npm run build
+NODE_OPTIONS=--max-old-space-size=1200 pnpm run build
 ```
 
 睡眠测试覆盖所有曲线的单调/边界、预设存储、墙钟补算、切歌/暂停不重置、到时暂停与音量恢复顺序、取消/重启、定时器泄漏、原曲结束停止、降级与异步准备取消；另覆盖新增曲线的形状（慢起、分贝域加速、末端仍可听清后跳 0）、拖动命中区与进度换算、拖动时长窗口不变与「至少剩 1 分钟」的保护。

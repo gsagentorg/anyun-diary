@@ -118,9 +118,9 @@ Web 浏览器自己的离线缓存见 web-offline-cache.md；不能拿浏览器�
 Linux 可运行（只证明 JS/TS 行为或源码接线，不证明 Swift 编译）：
 
 ~~~sh
-npm run test:ios-cache
-npm run test:native-audio
-npm run test:native-cache
+pnpm run test:ios-cache
+pnpm run test:native-audio
+pnpm run test:native-cache
 node scripts/test-native-offline.mjs
 ~~~
 

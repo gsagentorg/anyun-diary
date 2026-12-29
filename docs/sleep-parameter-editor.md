@@ -42,7 +42,7 @@ WebAudio 301 点 automation、兼容 volume、SVG path/marker 共用 sleepGain�
     node_modules/.bin/vite-node scripts/test-native-audio.mjs
     node scripts/test-native-sleep.mjs
     node scripts/test-native-sleep.mjs --require-swift
-    npm run check
+    pnpm run check
 
 custom 行为测试涵盖 81 组参数密集网格、单调有界、保持/尾部边界、重叠/零尾、坏值/版本、序列化、输入拷贝、preview-vs-run、重新开始、拖动、暂停/恢复、先停后恢复音量、旧壳拒绝与兼容 volume。NativeAudio mock 验旧壳拒绝/预设正常、custom 配置、compact delta、冷 adapter 从 native snapshot 恢复。
 

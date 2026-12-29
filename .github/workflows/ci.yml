@@ -31,29 +31,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
       - uses: actions/setup-node@v4
         with:
           node-version: '22.x'
-          cache: npm
-      - run: npm ci
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - name: svelte-check
-        run: npm run check
+        run: pnpm run check
       # `test:architecture` used to fail while package.json still listed the
       # orphaned upload-blob scripts; PR #42 removed them, so the full chain is
       # expected green on top of current main (this branch is rebased on it).
-      - name: Full test chain (npm test)
-        run: npm test
+      - name: Full test chain (pnpm test)
+        run: pnpm test
 
   macos:
     name: (macOS) Swift regression
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
       - uses: actions/setup-node@v4
         with:
           node-version: '22.x'
-          cache: npm
-      - run: npm ci
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - name: Swift toolchain available (release gate)
         run: xcrun --find swiftc
       # swiftc resolves its default SDK through SDKROOT; without it the driver can
@@ -63,18 +69,18 @@ jobs:
       - name: Pin macOS SDK for Swift tests
         run: echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
       - name: svelte-check
-        run: npm run check
+        run: pnpm run check
       # test-native-offline.mjs --require-swift:
       #   source contracts -> spawns test-native-sleep.mjs --require-swift
       #   (vite-node fixtures + NativeSleep.swift + test-native-sleep.swift)
       #   -> compiles AnyunCacheConstants/Network/DiskCache/PlaybackCache/
       #      SchemeHandler + test-native-cache.swift and runs it.
       - name: Native cache/offline Swift behavior
-        run: npm run test:native-offline:required
+        run: pnpm run test:native-offline:required
       # test-runtime-lyrics.mjs --require-swift: cleanup contracts, then compiles
       # NativeLyrics.swift + test-native-lyrics.swift and runs it.
       - name: Runtime lyrics Swift behavior
-        run: npm run test:runtime-lyrics:required
+        run: pnpm run test:runtime-lyrics:required
       # scripts/test-native-retry.swift is currently orphaned: no npm script or
       # wrapper invokes it. Compile and run it explicitly so the retry-table
       # regression actually executes instead of rotting unrun.

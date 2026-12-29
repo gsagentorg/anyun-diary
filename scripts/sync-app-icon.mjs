@@ -8,34 +8,37 @@
 //   BRAND_ICON_REFRESH=1 强制刷新（抓取失败时仍回退到有效缓存）
 //   BRAND_ICON_CACHE     覆盖缓存路径（测试用）
 //   ICON_TARGET          覆盖输出图标路径（测试用）
-import { readFile, writeFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFile, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   fetchAvatarSource,
   iconSourceUrl,
   resolveAvatarSourceUrl,
   validateIconPng,
-} from './app-icon-source.mjs';
+} from "./app-icon-source.mjs";
 
 // 加载仓库根 .env：仅补充 process.env 中尚未设置的键，已 export 的优先。
 function loadDotEnv() {
-  const envPath = join(dirname(fileURLToPath(import.meta.url)), '..', '.env');
+  const envPath = join(dirname(fileURLToPath(import.meta.url)), "..", ".env");
   let text;
   try {
-    text = readFileSync(envPath, 'utf8');
+    text = readFileSync(envPath, "utf8");
   } catch {
     return;
   }
-  for (const line of text.split('\n')) {
+  for (const line of text.split("\n")) {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eq = trimmed.indexOf('=');
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
     if (eq <= 0) continue;
     const key = trimmed.slice(0, eq).trim();
     let value = trimmed.slice(eq + 1).trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
       value = value.slice(1, -1);
     }
     if (process.env[key] === undefined) process.env[key] = value;
@@ -45,23 +48,30 @@ loadDotEnv();
 
 const target = process.env.ICON_TARGET
   ? process.env.ICON_TARGET
-  : fileURLToPath(new URL('../ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png', import.meta.url));
+  : fileURLToPath(
+      new URL(
+        "../ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+        import.meta.url,
+      ),
+    );
 const cachePath = process.env.BRAND_ICON_CACHE
   ? process.env.BRAND_ICON_CACHE
-  : fileURLToPath(new URL('../.cache/brand/avatar.png', import.meta.url));
-const refresh = process.env.BRAND_ICON_REFRESH === '1';
+  : fileURLToPath(new URL("../.cache/brand/avatar.png", import.meta.url));
+const refresh = process.env.BRAND_ICON_REFRESH === "1";
 
 async function writeIfChanged(bytes) {
   const previous = await readFile(target).catch((error) => {
-    if (error.code !== 'ENOENT') throw error;
+    if (error.code !== "ENOENT") throw error;
     return null;
   });
   if (previous && previous.equals(bytes)) {
-    console.log('App icon already up to date (' + bytes.length + ' bytes)');
+    console.log("App icon already up to date (" + bytes.length + " bytes)");
     return;
   }
   await writeFile(target, bytes);
-  console.log('App icon written to ' + target + ' (' + bytes.length + ' bytes)');
+  console.log(
+    "App icon written to " + target + " (" + bytes.length + " bytes)",
+  );
 }
 
 let bytes;
@@ -70,7 +80,11 @@ const direct = process.env.BRAND_AVATAR_URL;
 const roomId = process.env.PUBLIC_LIVE_ROOM_ID;
 
 if (direct) {
-  const result = await fetchAvatarSource({ url: iconSourceUrl(direct), cachePath, refresh });
+  const result = await fetchAvatarSource({
+    url: iconSourceUrl(direct),
+    cachePath,
+    refresh,
+  });
   bytes = result.bytes;
   source = result.source;
 } else if (roomId) {
@@ -83,13 +97,20 @@ if (direct) {
   try {
     bytes = await readFile(cachePath);
     validateIconPng(bytes);
-    source = 'cache';
+    source = "cache";
   } catch {
-    console.error('No icon source: set PUBLIC_LIVE_ROOM_ID or BRAND_AVATAR_URL, or provide a valid cache at ' + cachePath);
+    console.error(
+      "No icon source: set PUBLIC_LIVE_ROOM_ID or BRAND_AVATAR_URL, or provide a valid cache at " +
+        cachePath,
+    );
     process.exit(1);
   }
 }
 
 validateIconPng(bytes);
 await writeIfChanged(bytes);
-console.log('App icon source: ' + source + ' (authoritative avatar, not bundled from a committed copy)');
+console.log(
+  "App icon source: " +
+    source +
+    " (authoritative avatar, not bundled from a committed copy)",
+);

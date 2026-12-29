@@ -1,5 +1,8 @@
 """Read-only tagged audio filename, metadata and LRC parsing."""
-import json, os, re, subprocess
+import json
+import os
+import re
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -36,7 +39,8 @@ def parse_lrc_text(text):
     for item in items:
         item["t"] = round(item["t"] - offset_ms / 1000, 3)
     if not items:
-        raise ValueError("empty or unparseable lyrics; existing data not changed")
+        raise ValueError(
+            "empty or unparseable lyrics; existing data not changed")
     if any(item["t"] < 0 for item in items):
         raise ValueError("negative lyric timestamp")
     # Equal timestamps are valid (simultaneous/duet lines; owner 2026-11-07:
@@ -97,7 +101,8 @@ def read_tags(path):
 
 def apply_song_fmt(title, artist):
     fmt = os.environ.get("SONG_FMT", "{title}")
-    s = fmt.replace("{title}", title or "").replace("{artist}", artist or "").strip()
+    s = fmt.replace("{title}", title or "").replace(
+        "{artist}", artist or "").strip()
     return s or (title or "")
 
 

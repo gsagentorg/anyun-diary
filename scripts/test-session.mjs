@@ -59,7 +59,7 @@ m.setPlayerCatalog([a]);
 assert.equal(store.get('anyun-session-v1'),legacy);
 assert.equal(store.has('anyun-session-v2'),false,'missing month must not produce a shortened snapshot');
 assert.equal(m.player.playlist.length,0);
-m.sleep.until=Date.now()+60000; const until=m.sleep.until;
+const sleepStart=Date.now(); m.sleep.started=sleepStart; m.sleep.plannedSeconds=60; m.sleep.now=sleepStart; const until=m.sleep.until;
 m.setPlayerCatalog([late]);
 assert.equal(m.player.playlist.length,3);
 assert.equal(m.player.pos,2,'duplicate current entry keeps its position');

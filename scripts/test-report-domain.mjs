@@ -111,6 +111,24 @@ ck('loaded/failed 月份 id 与其它年份输入被过滤', () => {
   assert.equal(mixed.perMonth[11].inManifest, true);
 });
 
+ck('recordedSpan：跨月取最早/最晚已加载月份', () => {
+  assert.deepEqual(report.recordedSpan, { fromMonthId: '2026-10', toMonthId: '2026-11' });
+});
+
+ck('recordedSpan：单月 from == to', () => {
+  const r = buildAnnualReport({ year: 2026, months: [ok('2026-10', oct)], manifestMonthIds: ['2026-10'] });
+  assert.deepEqual(r.recordedSpan, { fromMonthId: '2026-10', toMonthId: '2026-10' });
+});
+
+ck('recordedSpan：失败月份不计入覆盖范围', () => {
+  const r = buildAnnualReport({
+    year: 2026,
+    months: [ok('2026-10', oct), bad('2026-11'), bad('2026-12')],
+    manifestMonthIds: ['2026-10', '2026-11', '2026-12'],
+  });
+  assert.deepEqual(r.recordedSpan, { fromMonthId: '2026-10', toMonthId: '2026-10' });
+});
+
 // ---------- 2. duration = null ----------
 ck('duration=null：跳过计时但计入切片数，不参与最长/总时长', () => {
   const r = buildAnnualReport({
@@ -161,6 +179,7 @@ ck('全部失败：零统计、不抛错', () => {
   assert.equal(r.earliestClip, null);
   assert.equal(r.latestClip, null);
   assert.equal(r.busiestDay, null);
+  assert.equal(r.recordedSpan, null);
   assert.deepEqual(r.topTitles, []);
 });
 

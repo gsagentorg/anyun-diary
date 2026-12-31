@@ -109,7 +109,7 @@
       </p>
     {/if}
     <h1 class="mt-2 text-xl font-bold tracking-tight sm:text-2xl">{shownYear ?? ''} 年度报告</h1>
-    <p class="mt-1 text-sm opacity-60">这一年，直播间里唱过的歌。</p>
+    <p class="mt-1 text-sm opacity-60">这一年，我录下来的歌。</p>
   </header>
 
   {#if status === 'loading'}
@@ -142,7 +142,7 @@
 
     <section aria-label="年度数字" class="grid grid-cols-2 gap-3 sm:grid-cols-4">
       <div class="rounded-lg border border-base-300 p-3">
-        <p class="flex items-center gap-1 text-2xs opacity-60"><MicVocal class="h-3.5 w-3.5" />开播天数</p>
+        <p class="flex items-center gap-1 text-2xs opacity-60"><MicVocal class="h-3.5 w-3.5" />收录天数</p>
         <p class="mt-1 text-xl font-bold tabular-nums">{report.liveDays}<span class="ml-0.5 text-xs font-normal opacity-60">天</span></p>
       </div>
       <div class="rounded-lg border border-base-300 p-3">
@@ -154,13 +154,20 @@
         <p class="mt-1 text-xl font-bold tabular-nums">{report.distinctTitles}<span class="ml-0.5 text-xs font-normal opacity-60">首</span></p>
       </div>
       <div class="rounded-lg border border-base-300 p-3">
-        <p class="flex items-center gap-1 text-2xs opacity-60"><Timer class="h-3.5 w-3.5" />总时长</p>
+        <p class="flex items-center gap-1 text-2xs opacity-60"><Timer class="h-3.5 w-3.5" />收录时长</p>
         <p class="mt-1 text-xl font-bold tabular-nums">{fmtDur(report.knownDurationTotal)}</p>
         {#if report.unknownDurationCount > 0}
           <p class="mt-0.5 text-2xs opacity-50">另有 {report.unknownDurationCount} 首未记录时长</p>
         {/if}
       </div>
     </section>
+
+    {#if report.recordedSpan}
+      {@const span = report.recordedSpan}
+      <p class="mt-2 text-xs opacity-60">
+        收录范围 {span.fromMonthId}{#if span.toMonthId !== span.fromMonthId}{' ~ '}{span.toMonthId}{/if} · 未收录月份不在统计内
+      </p>
+    {/if}
 
     <section aria-label="月度分布" class="mt-6">
       <h2 class="mb-2 text-sm font-semibold">月度分布</h2>
@@ -207,7 +214,7 @@
         {#if report.earliestClip}
           {@const d = dateCard(report.earliestClip.startAt)}
           <div class="rounded-lg border border-base-300 p-3">
-            <p class="flex items-center gap-1 text-2xs opacity-60"><Clock class="h-3.5 w-3.5" />最早开播</p>
+            <p class="flex items-center gap-1 text-2xs opacity-60"><Clock class="h-3.5 w-3.5" />最早收录</p>
             <p class="mt-1 text-sm font-medium">{d.md} {d.wd}</p>
             <p class="mt-0.5 truncate text-xs opacity-60">{d.hm} · {report.earliestClip.title}</p>
           </div>
@@ -215,16 +222,16 @@
         {#if report.latestClip}
           {@const d = dateCard(report.latestClip.startAt)}
           <div class="rounded-lg border border-base-300 p-3">
-            <p class="flex items-center gap-1 text-2xs opacity-60"><Clock class="h-3.5 w-3.5" />最晚开播</p>
+            <p class="flex items-center gap-1 text-2xs opacity-60"><Clock class="h-3.5 w-3.5" />最晚收录</p>
             <p class="mt-1 text-sm font-medium">{d.md} {d.wd}</p>
             <p class="mt-0.5 truncate text-xs opacity-60">{d.hm} · {report.latestClip.title}</p>
           </div>
         {/if}
         {#if report.longestClip}
           <div class="rounded-lg border border-base-300 p-3">
-            <p class="flex items-center gap-1 text-2xs opacity-60"><Timer class="h-3.5 w-3.5" />最长切片</p>
+            <p class="flex items-center gap-1 text-2xs opacity-60"><Timer class="h-3.5 w-3.5" />最长片段</p>
             <p class="mt-1 text-sm font-medium tabular-nums">{fmtDur(report.longestClip.duration)}</p>
-            <p class="mt-0.5 truncate text-xs opacity-60">{report.longestClip.title}</p>
+            <p class="mt-0.5 truncate text-xs opacity-60">收录中最长的一段 · {report.longestClip.title}</p>
           </div>
         {/if}
         {#if report.busiestDay}
@@ -243,13 +250,13 @@
         <h2 class="mb-2 text-sm font-semibold">首末之歌</h2>
         <div class="divide-y divide-base-300 rounded-lg border border-base-300">
           <div class="flex items-center gap-2 px-3 py-2.5">
-            <span class="shrink-0 text-2xs opacity-60">年初</span>
+            <span class="shrink-0 text-2xs opacity-60">最早收录</span>
             <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:hsl({hueOf(report.firstSongOfYear.title)} var(--color-song-hue-sat) var(--color-song-hue-light))"></span>
             <span class="min-w-0 flex-1 truncate text-sm">{report.firstSongOfYear.title}</span>
             <span class="shrink-0 text-2xs opacity-50">{dateCard(report.firstSongOfYear.startAt).md}</span>
           </div>
           <div class="flex items-center gap-2 px-3 py-2.5">
-            <span class="shrink-0 text-2xs opacity-60">年末</span>
+            <span class="shrink-0 text-2xs opacity-60">最晚收录</span>
             <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:hsl({hueOf(report.lastSongOfYear.title)} var(--color-song-hue-sat) var(--color-song-hue-light))"></span>
             <span class="min-w-0 flex-1 truncate text-sm">{report.lastSongOfYear.title}</span>
             <span class="shrink-0 text-2xs opacity-50">{dateCard(report.lastSongOfYear.startAt).md}</span>

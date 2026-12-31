@@ -44,6 +44,11 @@ export interface ReportTopTitle {
   count: number;
 }
 
+export interface ReportMonthSpan {
+  fromMonthId: string;
+  toMonthId: string;
+}
+
 export interface AnnualReport {
   year: number;
   totalClips: number;
@@ -61,6 +66,8 @@ export interface AnnualReport {
   longestClip: { title: string; startAt: number; duration: number } | null;
   firstSongOfYear: ReportClipRef | null;
   lastSongOfYear: ReportClipRef | null;
+  /** 已加载月份覆盖的月份范围；null = 一个月都没加载。数据是收录的切片，不代表全年覆盖。 */
+  recordedSpan: ReportMonthSpan | null;
   loadedMonthIds: string[];
   failedMonthIds: string[];
 }
@@ -196,6 +203,9 @@ export function buildAnnualReport({ year, months, manifestMonthIds }: AnnualRepo
     longestClip: longest && longestDuration != null ? { title: longest.title, startAt: longest.startAt, duration: longestDuration } : null,
     firstSongOfYear: earliest ? clipRef(earliest) : null,
     lastSongOfYear: latest ? clipRef(latest) : null,
+    recordedSpan: loadedMonthIds.length
+      ? { fromMonthId: loadedMonthIds[0], toMonthId: loadedMonthIds[loadedMonthIds.length - 1] }
+      : null,
     loadedMonthIds,
     failedMonthIds,
   };

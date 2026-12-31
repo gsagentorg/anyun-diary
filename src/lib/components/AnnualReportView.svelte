@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ArrowLeft, Clock, Disc3, Sparkles, Timer, Trophy } from 'lucide-svelte';
+  import { ArrowLeft, Clock, Disc3, Share2, Sparkles, Timer, Trophy } from 'lucide-svelte';
   import FestiveEffects from './FestiveEffects.svelte';
   import { apiBase } from '$lib/backend.svelte';
   import {
@@ -23,6 +23,41 @@
   let emptyNote = $state('');
   let error = $state('');
   let seasonal = $state(false);
+  let shareState = $state<'idle' | 'copied' | 'failed'>('idle');
+  let shareTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function flashShare(state: 'copied' | 'failed') {
+    shareState = state;
+    clearTimeout(shareTimer);
+    shareTimer = setTimeout(() => (shareState = 'idle'), 2000);
+  }
+
+  async function copyLink(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      flashShare('failed');
+      return;
+    }
+    flashShare('copied');
+  }
+
+  async function shareReport() {
+    if (typeof window === 'undefined') return;
+    const url = window.location.href;
+    const title = `${report?.year ?? shownYear ?? ''} 年度报告 · 安允日记`;
+    try {
+      if (typeof navigator.share === 'function') {
+        await navigator.share({ title, url });
+        return;
+      }
+      await copyLink(url);
+    } catch (e) {
+      // 用户取消系统分享不算失败；其余错误降级为复制链接
+      if (e instanceof DOMException && e.name === 'AbortError') return;
+      await copyLink(url);
+    }
+  }
 
   const monthName = (monthId: string) => `${Number(monthId.slice(5))}月`;
 
@@ -86,6 +121,7 @@
 
   onMount(() => {
     seasonal = reportEntryVisible(Math.floor(Date.now() / 1000));
+    return () => clearTimeout(shareTimer);
   });
   $effect(() => {
     const target = year; // 路由切换年份时重取；首屏同样经由这里
@@ -167,8 +203,9 @@
       <div class="rounded-lg border border-base-300 px-3 py-3">
         <div class="flex items-end gap-1 sm:gap-1.5">
           {#each report.perMonth as cell (cell.monthId)}
+            {@const barLabel = cell.clipCount == null ? `${monthName(cell.monthId)}：数据未加载` : cell.clipCount === 0 ? `${monthName(cell.monthId)}：无切片` : `${monthName(cell.monthId)}：${cell.clipCount} 个切片`}
             <div class="flex min-w-0 flex-1 flex-col items-center gap-1">
-              <div class="flex h-24 w-full items-end justify-center" title={cell.clipCount == null ? `${monthName(cell.monthId)} · 未加载` : `${monthName(cell.monthId)} · ${cell.clipCount} 首`}>
+              <div class="flex h-24 w-full items-end justify-center" role="img" aria-label={barLabel} title={barLabel}>
                 {#if cell.clipCount == null}
                   <span class="h-[3px] w-full rounded-full {cell.inManifest ? 'bg-base-300' : 'bg-base-200'}"></span>
                 {:else}
@@ -230,25 +267,17 @@
       </div>
     </section>
 
-    {#if report.firstSongOfYear && report.lastSongOfYear}
-      <section aria-label="首末之歌" class="mt-6">
-        <h2 class="mb-2 text-sm font-semibold">首末之歌</h2>
-        <div class="divide-y divide-base-300 rounded-lg border border-base-300">
-          <div class="flex items-center gap-2 px-3 py-2.5">
-            <span class="shrink-0 text-2xs opacity-60">年初</span>
-            <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:hsl({hueOf(report.firstSongOfYear.title)} var(--color-song-hue-sat) var(--color-song-hue-light))"></span>
-            <span class="min-w-0 flex-1 truncate text-sm">{report.firstSongOfYear.title}</span>
-            <span class="shrink-0 text-2xs opacity-50">{dateCard(report.firstSongOfYear.startAt).md}</span>
-          </div>
-          <div class="flex items-center gap-2 px-3 py-2.5">
-            <span class="shrink-0 text-2xs opacity-60">年末</span>
-            <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:hsl({hueOf(report.lastSongOfYear.title)} var(--color-song-hue-sat) var(--color-song-hue-light))"></span>
-            <span class="min-w-0 flex-1 truncate text-sm">{report.lastSongOfYear.title}</span>
-            <span class="shrink-0 text-2xs opacity-50">{dateCard(report.lastSongOfYear.startAt).md}</span>
-          </div>
-        </div>
-      </section>
-    {/if}
+    <footer class="mt-8 flex flex-col items-center gap-2">
+      <button
+        class="flex items-center gap-1.5 rounded-full border border-base-300 px-4 py-1.5 text-sm transition hover:border-accent hover:text-accent"
+        onclick={() => void shareReport()}
+      >
+        <Share2 class="h-4 w-4" />分享这份回顾
+      </button>
+      {#if shareState !== 'idle'}
+        <p role="status" class="text-2xs opacity-60">{shareState === 'copied' ? '链接已复制' : '复制失败，请手动复制地址栏链接'}</p>
+      {/if}
+    </footer>
   {/if}
 </div>
 

@@ -13,6 +13,8 @@ import { brandSrc } from '$lib/brand-runtime';
 import ContinuousBrowse from '$lib/ContinuousBrowse.svelte';
 import BrowseSkeleton from '$lib/components/BrowseSkeleton.svelte';
 import {ListMusic,Sun,Moon,Monitor,Search,HardDrive} from 'lucide-svelte';
+import {CalendarHeart} from 'lucide-svelte';
+import {reportEntryHref} from '$lib/report-domain';
 import {browser} from '$app/environment';
 import {nativeCacheAvailable} from '$lib/native-cache';
 import {webCacheAvailable} from '$lib/web-audio-cache';
@@ -30,6 +32,7 @@ async function switchView(next:number){
 }
 let view=$state(0),searchOpen=$state(false),playlistOpen=$state(true),selected=$state(currentMonthId());
 let cacheOpen=$state(false);
+let reportHref=$state<string|null>(null);
 // Native playback uses its disk cache; browsers use managed complete-file storage.
 const useNativeCache=browser&&nativeCacheAvailable();
 const showCacheEntry=browser&&(useNativeCache||webCacheAvailable());
@@ -51,7 +54,7 @@ onMount(()=>{
  try{const v=JSON.parse(localStorage.getItem('anyun-view-v1')??'{}');if(Number.isInteger(v.view)&&v.view>=0&&v.view<3)view=v.view;if(typeof v.plOpen==='boolean')playlistOpen=v.plOpen;rangeFrom=typeof v.rangeFrom==='string'?v.rangeFrom:'';rangeTo=typeof v.rangeTo==='string'?v.rangeTo:'';}catch{}
  const from=page.url.searchParams.get('from')??'',to=page.url.searchParams.get('to')??'';
  if(/^\d{4}-\d{2}-\d{2}$/.test(from)&&/^\d{4}-\d{2}-\d{2}$/.test(to)&&from<=to){rangeFrom=from;rangeTo=to;}
- ready=true;initBackend();
+ ready=true;initBackend();reportHref=reportEntryHref(Math.floor(Date.now()/1000));
  const bump=()=>{endAt=Math.floor(Date.now()/1000)+1;selected=currentMonthId();};
  // 常规 30s 心跳：普通 fetchIndex，健康在途请求不会被强制取消（backend 内部按期限去重/退休）。
  const refresh=()=>{if(document.visibilityState==='hidden')return;bump();void fetchIndex();};
@@ -134,6 +137,15 @@ $effect(()=>{void backend.generation;untrack(()=>revealed=1);});
             </button>
           {/each}
         </div>
+        {#if reportHref}
+          <a
+            href={reportHref}
+            class="flex items-center gap-1.5 rounded-full border border-accent px-3 py-1 text-sm text-accent transition hover:bg-base-200"
+            title="年度报告"
+          >
+            <CalendarHeart class="h-4 w-4" /> 年度报告
+          </a>
+        {/if}
         <RefreshMenu />
         <button
           class="rounded-full border border-base-300 p-1.5 transition hover:border-accent"

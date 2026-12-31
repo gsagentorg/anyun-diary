@@ -55,7 +55,9 @@
       // best effort：并发拉全部月块，单月失败不阻断其余月份
       const settled = await Promise.allSettled(
         available.map(async (m) => {
-          const r = await fetch(apiBase() + '/api/month/' + encodeURIComponent(m.id) + '?release=' + encodeURIComponent(m.revision), { cache: 'default' });
+          // Month blocks take no release parameter: /api/month reads the current release itself
+          // (the ?release= query expects the manifest release id, not this month block's revision).
+          const r = await fetch(apiBase() + '/api/month/' + encodeURIComponent(m.id), { cache: 'default' });
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           return { monthId: m.id, audioMonth: (await r.json()) as AudioMonth, error: null };
         }),

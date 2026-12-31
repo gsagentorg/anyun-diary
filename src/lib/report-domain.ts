@@ -108,6 +108,41 @@ export function reportEntryHref(nowEpoch: number): string | null {
   return year == null ? null : `/report/${year}`;
 }
 
+export interface NewYearCountdown {
+  /** 仅在距元旦 ≤7 天或元旦当天显示 */
+  visible: boolean;
+  /** 元旦当天（上海时间 1 月 1 日 00:00–24:00）→ 显示「新年快乐」而不是倒计时 */
+  greeting: boolean;
+  /** 目标元旦 00:00（Asia/Shanghai）的 epoch 秒 */
+  targetEpoch: number;
+  days: number;
+  hours: number;
+  minutes: number;
+  seconds: number;
+}
+
+const NEW_YEAR_WINDOW_SECONDS = 7 * DAY_SECONDS;
+
+/** 跨年倒计时：只关心最近的元旦（上海 1 月 1 日 00:00）。 */
+export function newYearCountdown(nowEpoch: number): NewYearCountdown {
+  const { year } = shYearMonth(nowEpoch);
+  const thisYear = Date.UTC(year, 0, 1) / 1000 - SH_OFFSET_SECONDS;
+  if (nowEpoch >= thisYear && nowEpoch < thisYear + DAY_SECONDS) {
+    return { visible: true, greeting: true, targetEpoch: thisYear, days: 0, hours: 0, minutes: 0, seconds: 0 };
+  }
+  const nextYear = nowEpoch < thisYear ? thisYear : Date.UTC(year + 1, 0, 1) / 1000 - SH_OFFSET_SECONDS;
+  const remaining = Math.max(0, Math.floor(nextYear - nowEpoch));
+  return {
+    visible: remaining <= NEW_YEAR_WINDOW_SECONDS,
+    greeting: false,
+    targetEpoch: nextYear,
+    days: Math.floor(remaining / DAY_SECONDS),
+    hours: Math.floor((remaining % DAY_SECONDS) / 3600),
+    minutes: Math.floor((remaining % 3600) / 60),
+    seconds: remaining % 60,
+  };
+}
+
 /** manifest 里有数据的最新年份（/report 无指定年份时的回退）。 */
 export function latestReportYear(manifestMonthIds: string[]): number | null {
   let latest: number | null = null;

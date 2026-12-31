@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   buildAnnualReport,
+  newYearCountdown,
   latestReportYear,
   reportEntryHref,
   reportEntryVisible,
@@ -270,6 +271,48 @@ ck('latestReportYear：忽略非法 id，取最新年份；空表 null', () => {
   assert.equal(latestReportYear(['2024-10', '2026-01', '2025-12']), 2026);
   assert.equal(latestReportYear(['bad', '2026-13', '']), null);
   assert.equal(latestReportYear([]), null);
+});
+
+// ---------- 9. newYearCountdown（跨年倒计时） ----------
+ck('countdown：窗口外不渲染', () => {
+  const c = newYearCountdown(at('2026-06-15T12:00:00+08:00'));
+  assert.equal(c.visible, false);
+  assert.equal(c.greeting, false);
+});
+
+ck('countdown：距元旦 7 天（含）开始显示，边界按秒', () => {
+  const outside = newYearCountdown(at('2026-12-24T23:59:59+08:00'));
+  assert.equal(outside.visible, false, '剩 7 天零 1 秒不显示');
+  const inside = newYearCountdown(at('2026-12-25T00:00:00+08:00'));
+  assert.equal(inside.visible, true);
+  assert.equal(inside.days, 7);
+  assert.equal(inside.greeting, false);
+  assert.equal(inside.targetEpoch, at('2027-01-01T00:00:00+08:00'));
+});
+
+ck('countdown：天/时/分/秒分解', () => {
+  const c = newYearCountdown(at('2026-12-30T12:00:00+08:00'));
+  assert.deepEqual([c.days, c.hours, c.minutes, c.seconds], [1, 12, 0, 0]);
+  const last = newYearCountdown(at('2026-12-31T23:59:30+08:00'));
+  assert.deepEqual([last.days, last.hours, last.minutes, last.seconds], [0, 0, 0, 30]);
+  assert.equal(last.visible, true);
+});
+
+ck('countdown：元旦当天显示新年快乐，次日起不渲染', () => {
+  const day = newYearCountdown(at('2027-01-01T00:00:00+08:00'));
+  assert.deepEqual([day.visible, day.greeting], [true, true]);
+  const late = newYearCountdown(at('2027-01-01T23:59:59+08:00'));
+  assert.deepEqual([late.visible, late.greeting], [true, true]);
+  const next = newYearCountdown(at('2027-01-02T00:00:00+08:00'));
+  assert.deepEqual([next.visible, next.greeting], [false, false]);
+});
+
+ck('countdown：UTC 月末但上海已进元旦', () => {
+  const greeting = newYearCountdown(at('2026-12-31T16:00:00Z'));
+  assert.equal(greeting.greeting, true, '上海 2027-01-01 00:00');
+  const before = newYearCountdown(at('2026-12-31T15:59:59Z'));
+  assert.equal(before.visible, true);
+  assert.equal(before.seconds, 1);
 });
 
 console.log(`report domain tests passed (${checks} checks): aggregation, null durations, partial month failures, Shanghai year boundaries, seasonal entry`);

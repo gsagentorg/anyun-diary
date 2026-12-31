@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { ArrowLeft, Clock, Disc3, MicVocal, Sparkles, Timer, Trophy } from 'lucide-svelte';
+  import FestiveEffects from './FestiveEffects.svelte';
   import { apiBase } from '$lib/backend.svelte';
   import {
     buildAnnualReport,
@@ -102,14 +103,17 @@
     <ArrowLeft class="h-3.5 w-3.5" />返回时间线
   </a>
 
-  <header class="mb-6 mt-4">
-    {#if seasonal}
-      <p class="flex items-center gap-1.5 text-2xs tracking-[0.2em] text-accent">
-        <Sparkles class="h-3.5 w-3.5" />跨年特别篇
-      </p>
-    {/if}
-    <h1 class="mt-2 text-xl font-bold tracking-tight sm:text-2xl">{shownYear ?? ''} 年度报告</h1>
-    <p class="mt-1 text-sm opacity-60">这一年，直播间里的歌。</p>
+  <header class="relative mb-6 mt-4 overflow-hidden">
+    <div class="relative z-10">
+      {#if seasonal}
+        <p class="festive-badge flex items-center gap-1.5 text-2xs tracking-[0.2em] text-accent">
+          <Sparkles class="h-3.5 w-3.5" />跨年特别篇
+        </p>
+      {/if}
+      <h1 class="mt-2 text-xl font-bold tracking-tight sm:text-2xl{seasonal ? ' festive-title' : ''}">{shownYear ?? ''} 年度报告</h1>
+      <p class="mt-1 text-sm opacity-60">这一年，直播间里的歌。</p>
+      {#if seasonal}<FestiveEffects />{/if}
+    </div>
   </header>
 
   {#if status === 'loading'}
@@ -267,3 +271,52 @@
   {/if}
 </div>
 
+<style>
+  .festive-title {
+    background-image: linear-gradient(
+      100deg,
+      var(--color-base-content) 0%,
+      var(--color-base-content) 38%,
+      #e3b04b 50%,
+      var(--color-base-content) 62%,
+      var(--color-base-content) 100%
+    );
+    background-size: 240% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+    animation: title-shine 6s ease-in-out infinite;
+  }
+  @keyframes title-shine {
+    0% {
+      background-position: 130% 0;
+    }
+    100% {
+      background-position: -30% 0;
+    }
+  }
+  .festive-badge {
+    animation: badge-twinkle 3.2s ease-in-out infinite;
+  }
+  @keyframes badge-twinkle {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.55;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .festive-title {
+      background: none;
+      -webkit-text-fill-color: unset;
+      color: inherit;
+      animation: none;
+    }
+    .festive-badge {
+      animation: none;
+    }
+  }
+</style>

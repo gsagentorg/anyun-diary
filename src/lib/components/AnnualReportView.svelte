@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ArrowLeft, Clock, Disc3, MicVocal, Sparkles, Timer, Trophy } from 'lucide-svelte';
+  import { ArrowLeft, Clock, Disc3, Sparkles, Timer, Trophy } from 'lucide-svelte';
   import FestiveEffects from './FestiveEffects.svelte';
   import { apiBase } from '$lib/backend.svelte';
   import {
@@ -144,11 +144,7 @@
       <p role="status" class="mb-4 rounded-lg border border-base-300 px-3 py-2 text-xs opacity-70">{notice}</p>
     {/if}
 
-    <section aria-label="年度数字" class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <div class="rounded-lg border border-base-300 p-3">
-        <p class="flex items-center gap-1 text-2xs opacity-60"><MicVocal class="h-3.5 w-3.5" />开播天数</p>
-        <p class="mt-1 text-xl font-bold tabular-nums">{report.liveDays}<span class="ml-0.5 text-xs font-normal opacity-60">天</span></p>
-      </div>
+    <section aria-label="年度数字" class="grid grid-cols-2 gap-3">
       <div class="rounded-lg border border-base-300 p-3">
         <p class="flex items-center gap-1 text-2xs opacity-60"><Disc3 class="h-3.5 w-3.5" />切片数</p>
         <p class="mt-1 text-xl font-bold tabular-nums">{report.totalClips}<span class="ml-0.5 text-xs font-normal opacity-60">首</span></p>
@@ -156,13 +152,6 @@
       <div class="rounded-lg border border-base-300 p-3">
         <p class="flex items-center gap-1 text-2xs opacity-60"><Trophy class="h-3.5 w-3.5" />曲目数</p>
         <p class="mt-1 text-xl font-bold tabular-nums">{report.distinctTitles}<span class="ml-0.5 text-xs font-normal opacity-60">首</span></p>
-      </div>
-      <div class="rounded-lg border border-base-300 p-3">
-        <p class="flex items-center gap-1 text-2xs opacity-60"><Timer class="h-3.5 w-3.5" />总时长</p>
-        <p class="mt-1 text-xl font-bold tabular-nums">{fmtDur(report.knownDurationTotal)}</p>
-        {#if report.unknownDurationCount > 0}
-          <p class="mt-0.5 text-2xs opacity-50">另有 {report.unknownDurationCount} 首未记录时长</p>
-        {/if}
       </div>
     </section>
 
@@ -214,7 +203,7 @@
 
     <section aria-label="年度之最" class="mt-6">
       <h2 class="mb-2 text-sm font-semibold">年度之最</h2>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {#if report.earliestClip}
           {@const d = dateCard(report.earliestClip.startAt)}
           <div class="rounded-lg border border-base-300 p-3">
@@ -236,14 +225,6 @@
             <p class="flex items-center gap-1 text-2xs opacity-60"><Timer class="h-3.5 w-3.5" />最长的一首</p>
             <p class="mt-1 text-sm font-medium tabular-nums">{fmtDur(report.longestClip.duration)}</p>
             <p class="mt-0.5 truncate text-xs opacity-60">{report.longestClip.title}</p>
-          </div>
-        {/if}
-        {#if report.busiestDay}
-          {@const d = dateCard(report.busiestDay.day + 12 * 3600)}
-          <div class="rounded-lg border border-base-300 p-3">
-            <p class="flex items-center gap-1 text-2xs opacity-60"><Sparkles class="h-3.5 w-3.5" />最忙一天</p>
-            <p class="mt-1 text-sm font-medium">{d.md} {d.wd}</p>
-            <p class="mt-0.5 text-xs opacity-60">{report.busiestDay.count} 首切片</p>
           </div>
         {/if}
       </div>

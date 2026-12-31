@@ -227,29 +227,6 @@
       </div>
     </section>
 
-    {#if report.monthlyTopTitles.length}
-      <section aria-label="月度冠军歌" class="mt-6">
-        <h2 class="mb-2 text-sm font-semibold">月度冠军歌</h2>
-        <div class="space-y-2">
-          {#each report.monthlyTopTitles as month (month.monthId)}
-            <div class="rounded-lg border border-base-300 px-3 py-2">
-              <p class="text-2xs tabular-nums opacity-60">{monthName(month.monthId)}</p>
-              <ul class="mt-1 space-y-1">
-                {#each month.titles as item, i (item.title)}
-                  <li class="flex items-center gap-2">
-                    <span class="w-3 shrink-0 text-2xs tabular-nums opacity-50">{i + 1}</span>
-                    <span class="h-2 w-2 shrink-0 rounded-full" style="background:hsl({hueOf(item.title)} var(--color-song-hue-sat) var(--color-song-hue-light))"></span>
-                    <span class="min-w-0 flex-1 truncate text-sm">{item.title}</span>
-                    <span class="shrink-0 text-2xs tabular-nums opacity-60">×{item.count}</span>
-                  </li>
-                {/each}
-              </ul>
-            </div>
-          {/each}
-        </div>
-      </section>
-    {/if}
-
     <section aria-label="常唱曲目" class="mt-6">
       <h2 class="mb-2 text-sm font-semibold">常唱曲目 Top 10</h2>
       {#if report.topTitles.length}
@@ -274,6 +251,29 @@
         <p class="text-xs opacity-60">暂无曲目数据</p>
       {/if}
     </section>
+
+    {#if report.monthlyTopTitles.length}
+      <section aria-label="月度冠军歌" class="mt-6">
+        <h2 class="mb-2 text-sm font-semibold">月度冠军歌</h2>
+        <div class="space-y-2">
+          {#each report.monthlyTopTitles as month (month.monthId)}
+            <div class="rounded-lg border border-base-300 px-3 py-2">
+              <p class="text-2xs tabular-nums opacity-60">{monthName(month.monthId)}</p>
+              <ul class="mt-1 space-y-1">
+                {#each month.titles as item, i (item.title)}
+                  <li class="flex items-center gap-2">
+                    <span class="w-3 shrink-0 text-2xs tabular-nums opacity-50">{i + 1}</span>
+                    <span class="h-2 w-2 shrink-0 rounded-full" style="background:hsl({hueOf(item.title)} var(--color-song-hue-sat) var(--color-song-hue-light))"></span>
+                    <span class="min-w-0 flex-1 truncate text-sm">{item.title}</span>
+                    <span class="shrink-0 text-2xs tabular-nums opacity-60">×{item.count}</span>
+                  </li>
+                {/each}
+              </ul>
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/if}
 
     <section aria-label="年度之最" class="mt-6">
       <h2 class="mb-2 text-sm font-semibold">年度之最</h2>

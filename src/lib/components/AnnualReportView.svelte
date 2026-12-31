@@ -267,7 +267,7 @@
     background-clip: text;
     -webkit-text-fill-color: transparent;
     color: transparent;
-    animation: title-shine 6s ease-in-out infinite;
+    animation: title-shine 6s ease-in-out infinite alternate;
   }
   @keyframes title-shine {
     0% {
@@ -278,15 +278,15 @@
     }
   }
   .festive-badge {
-    animation: badge-twinkle 3.2s ease-in-out infinite;
+    animation: badge-glow 4.5s ease-in-out infinite;
   }
-  @keyframes badge-twinkle {
+  @keyframes badge-glow {
     0%,
     100% {
-      opacity: 1;
+      text-shadow: 0 0 0 transparent;
     }
     50% {
-      opacity: 0.55;
+      text-shadow: 0 0 8px color-mix(in oklab, var(--color-accent) 45%, transparent);
     }
   }
   @media (prefers-reduced-motion: reduce) {

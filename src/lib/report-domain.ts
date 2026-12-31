@@ -44,10 +44,9 @@ export interface ReportTopTitle {
   count: number;
 }
 
-export interface ReportMonthTopTitle {
+export interface ReportMonthTopTitles {
   monthId: string;
-  title: string;
-  count: number;
+  titles: ReportTopTitle[];
 }
 
 export interface ReportStreak {
@@ -71,8 +70,8 @@ export interface AnnualReport {
   busiestDay: { day: number; count: number } | null;
   distinctTitles: number;
   topTitles: ReportTopTitle[];
-  /** 每个有数据的月份里出现次数最多的歌（并列取标题序小者） */
-  monthlyTopTitles: ReportMonthTopTitle[];
+  /** 每个有数据的月份里出现次数最多的前三首（并列按标题序） */
+  monthlyTopTitles: ReportMonthTopTitles[];
   /** 全时间线同一首歌的最长连续出现次数；不足 2 次为 null */
   longestStreak: ReportStreak | null;
   perMonth: ReportMonthCell[];
@@ -240,15 +239,15 @@ export function buildAnnualReport({ year, months, manifestMonthIds }: AnnualRepo
     .slice(0, 10)
     .map(([title, count]) => ({ title, count }));
 
-  const monthlyTopTitles: ReportMonthTopTitle[] = [];
+  const monthlyTopTitles: ReportMonthTopTitles[] = [];
   for (const m of loaded) {
     const counts = new Map<string, number>();
     for (const a of m.audioMonth.audios) counts.set(a.title, (counts.get(a.title) ?? 0) + 1);
-    let best: ReportTopTitle | null = null;
-    for (const [title, count] of counts) {
-      if (best == null || count > best.count || (count === best.count && title < best.title)) best = { title, count };
-    }
-    if (best) monthlyTopTitles.push({ monthId: m.monthId, title: best.title, count: best.count });
+    const titles: ReportTopTitle[] = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+      .slice(0, 3)
+      .map(([title, count]) => ({ title, count }));
+    if (titles.length) monthlyTopTitles.push({ monthId: m.monthId, titles });
   }
 
   // 连唱纪录：按真实时间线排序后，同一首歌最长连续出现

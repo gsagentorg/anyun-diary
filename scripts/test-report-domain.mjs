@@ -130,7 +130,7 @@ ck('recordedSpan：失败月份不计入覆盖范围', () => {
   assert.deepEqual(r.recordedSpan, { fromMonthId: '2026-10', toMonthId: '2026-10' });
 });
 
-ck('monthlyTopTitles：逐月冠军，并列取标题序小者，空月跳过', () => {
+ck('monthlyTopTitles：每月前三，计数降序、并列按标题序，空月跳过', () => {
   const empty = ok('2026-12', []);
   const r = buildAnnualReport({
     year: 2026,
@@ -138,9 +138,9 @@ ck('monthlyTopTitles：逐月冠军，并列取标题序小者，空月跳过', 
     manifestMonthIds: ['2026-10', '2026-11', '2026-12'],
   });
   assert.deepEqual(r.monthlyTopTitles, [
-    { monthId: '2026-10', title: '晴天', count: 2 },
+    { monthId: '2026-10', titles: [{ title: '晴天', count: 2 }, { title: '夜曲', count: 1 }, { title: '稻香', count: 1 }] },
     // 2026-11 晴天/七里香 各 1 次 → 标题序「七」<「晴」
-    { monthId: '2026-11', title: '七里香', count: 1 },
+    { monthId: '2026-11', titles: [{ title: '七里香', count: 1 }, { title: '晴天', count: 1 }] },
   ]);
   const tie = buildAnnualReport({
     year: 2026,
@@ -151,7 +151,21 @@ ck('monthlyTopTitles：逐月冠军，并列取标题序小者，空月跳过', 
     manifestMonthIds: ['2026-10'],
   });
   // 甲(U+7532) 与 乙(U+4E59) 各 1 次 → 标题序小者「乙」
-  assert.deepEqual(tie.monthlyTopTitles, [{ monthId: '2026-10', title: '乙', count: 1 }]);
+  assert.deepEqual(tie.monthlyTopTitles, [{ monthId: '2026-10', titles: [{ title: '乙', count: 1 }, { title: '甲', count: 1 }] }]);
+});
+
+ck('monthlyTopTitles：单月最多 3 条', () => {
+  const many = [
+    clip('m1', '甲', '2026-10-01T20:00:00+08:00', 100, '2026-10'),
+    clip('m2', '甲', '2026-10-01T20:10:00+08:00', 100, '2026-10'),
+    clip('m3', '乙', '2026-10-01T20:20:00+08:00', 100, '2026-10'),
+    clip('m4', '丙', '2026-10-01T20:30:00+08:00', 100, '2026-10'),
+    clip('m5', '丁', '2026-10-01T20:40:00+08:00', 100, '2026-10'),
+  ];
+  const r = buildAnnualReport({ year: 2026, months: [ok('2026-10', many)], manifestMonthIds: ['2026-10'] });
+  assert.deepEqual(r.monthlyTopTitles, [
+    { monthId: '2026-10', titles: [{ title: '甲', count: 2 }, { title: '丁', count: 1 }, { title: '丙', count: 1 }] },
+  ]);
 });
 
 ck('longestStreak：基础 fixture 连唱 2 次', () => {

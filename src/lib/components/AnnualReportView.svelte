@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ArrowLeft, Clock, Disc3, Share2, Sparkles, Timer, Trophy } from 'lucide-svelte';
+  import { ArrowLeft, Clock, Disc3, Share2, Sparkles, Trophy } from 'lucide-svelte';
   import FestiveEffects from './FestiveEffects.svelte';
   import { apiBase } from '$lib/backend.svelte';
   import {
@@ -12,7 +12,7 @@
     type MonthLoadResult,
   } from '$lib/report-domain';
   import type { AudioMonth, MonthManifest } from '$lib/types';
-  import { dateCard, fmtDur, hueOf } from '$lib/types';
+  import { dateCard, hueOf } from '$lib/types';
 
   let { year = null }: { year?: number | null } = $props();
 
@@ -230,16 +230,23 @@
     {#if report.monthlyTopTitles.length}
       <section aria-label="月度冠军歌" class="mt-6">
         <h2 class="mb-2 text-sm font-semibold">月度冠军歌</h2>
-        <ul class="divide-y divide-base-300 rounded-lg border border-base-300">
-          {#each report.monthlyTopTitles as item (item.monthId)}
-            <li class="flex items-center gap-2 px-3 py-2">
-              <span class="w-8 shrink-0 text-2xs tabular-nums opacity-60">{monthName(item.monthId)}</span>
-              <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:hsl({hueOf(item.title)} var(--color-song-hue-sat) var(--color-song-hue-light))"></span>
-              <span class="min-w-0 flex-1 truncate text-sm">{item.title}</span>
-              <span class="shrink-0 text-2xs tabular-nums opacity-60">×{item.count}</span>
-            </li>
+        <div class="space-y-2">
+          {#each report.monthlyTopTitles as month (month.monthId)}
+            <div class="rounded-lg border border-base-300 px-3 py-2">
+              <p class="text-2xs tabular-nums opacity-60">{monthName(month.monthId)}</p>
+              <ul class="mt-1 space-y-1">
+                {#each month.titles as item, i (item.title)}
+                  <li class="flex items-center gap-2">
+                    <span class="w-3 shrink-0 text-2xs tabular-nums opacity-50">{i + 1}</span>
+                    <span class="h-2 w-2 shrink-0 rounded-full" style="background:hsl({hueOf(item.title)} var(--color-song-hue-sat) var(--color-song-hue-light))"></span>
+                    <span class="min-w-0 flex-1 truncate text-sm">{item.title}</span>
+                    <span class="shrink-0 text-2xs tabular-nums opacity-60">×{item.count}</span>
+                  </li>
+                {/each}
+              </ul>
+            </div>
           {/each}
-        </ul>
+        </div>
       </section>
     {/if}
 
@@ -270,7 +277,7 @@
 
     <section aria-label="年度之最" class="mt-6">
       <h2 class="mb-2 text-sm font-semibold">年度之最</h2>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {#if report.earliestClip}
           {@const d = dateCard(report.earliestClip.startAt)}
           <div class="rounded-lg border border-base-300 p-3">
@@ -287,24 +294,8 @@
             <p class="mt-0.5 truncate text-xs opacity-60">{d.hm} · {report.latestClip.title}</p>
           </div>
         {/if}
-        {#if report.longestClip}
-          <div class="rounded-lg border border-base-300 p-3">
-            <p class="flex items-center gap-1 text-2xs opacity-60"><Timer class="h-3.5 w-3.5" />最长的一首</p>
-            <p class="mt-1 text-sm font-medium tabular-nums">{fmtDur(report.longestClip.duration)}</p>
-            <p class="mt-0.5 truncate text-xs opacity-60">{report.longestClip.title}</p>
-          </div>
-        {/if}
       </div>
     </section>
-
-    {#if report.longestStreak}
-      <section aria-label="连唱纪录" class="mt-6">
-        <h2 class="mb-2 text-sm font-semibold">连唱纪录</h2>
-        <p class="rounded-lg border border-base-300 px-3 py-3 text-sm">
-          同一首歌最多连唱 <span class="font-bold tabular-nums text-accent">{report.longestStreak.count}</span> 次 ——《{report.longestStreak.title}》
-        </p>
-      </section>
-    {/if}
 
     <footer class="mt-8 flex flex-col items-center gap-2">
       <button

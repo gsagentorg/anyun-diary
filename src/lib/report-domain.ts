@@ -44,6 +44,17 @@ export interface ReportTopTitle {
   count: number;
 }
 
+export interface ReportMonthTopTitle {
+  monthId: string;
+  title: string;
+  count: number;
+}
+
+export interface ReportStreak {
+  title: string;
+  count: number;
+}
+
 export interface ReportMonthSpan {
   fromMonthId: string;
   toMonthId: string;
@@ -60,12 +71,18 @@ export interface AnnualReport {
   busiestDay: { day: number; count: number } | null;
   distinctTitles: number;
   topTitles: ReportTopTitle[];
+  /** 每个有数据的月份里出现次数最多的歌（并列取标题序小者） */
+  monthlyTopTitles: ReportMonthTopTitle[];
+  /** 全时间线同一首歌的最长连续出现次数；不足 2 次为 null */
+  longestStreak: ReportStreak | null;
   perMonth: ReportMonthCell[];
   earliestClip: ReportClipRef | null;
   latestClip: ReportClipRef | null;
   longestClip: { title: string; startAt: number; duration: number } | null;
   firstSongOfYear: ReportClipRef | null;
   lastSongOfYear: ReportClipRef | null;
+  /** 年度第一首歌的第一句歌词（原样文本，未做任何处理） */
+  firstSongLyric: string | null;
   /** 已加载月份覆盖的月份范围；null = 一个月都没加载。数据是收录的切片，不代表全年覆盖。 */
   recordedSpan: ReportMonthSpan | null;
   loadedMonthIds: string[];
@@ -223,6 +240,38 @@ export function buildAnnualReport({ year, months, manifestMonthIds }: AnnualRepo
     .slice(0, 10)
     .map(([title, count]) => ({ title, count }));
 
+  const monthlyTopTitles: ReportMonthTopTitle[] = [];
+  for (const m of loaded) {
+    const counts = new Map<string, number>();
+    for (const a of m.audioMonth.audios) counts.set(a.title, (counts.get(a.title) ?? 0) + 1);
+    let best: ReportTopTitle | null = null;
+    for (const [title, count] of counts) {
+      if (best == null || count > best.count || (count === best.count && title < best.title)) best = { title, count };
+    }
+    if (best) monthlyTopTitles.push({ monthId: m.monthId, title: best.title, count: best.count });
+  }
+
+  // 连唱纪录：按真实时间线排序后，同一首歌最长连续出现
+  const chronological = [...audios].sort(
+    (a, b) => a.startAt - b.startAt || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0),
+  );
+  let longestStreak: ReportStreak | null = null;
+  let runTitle: string | null = null;
+  let runCount = 0;
+  for (const audio of chronological) {
+    if (audio.title === runTitle) {
+      runCount++;
+    } else {
+      runTitle = audio.title;
+      runCount = 1;
+    }
+    if (runCount >= 2 && (longestStreak == null || runCount > longestStreak.count)) {
+      longestStreak = { title: runTitle, count: runCount };
+    }
+  }
+
+  const firstLyric = earliest?.lyrics?.[0]?.text ?? '';
+
   return {
     year,
     totalClips: audios.length,
@@ -232,12 +281,15 @@ export function buildAnnualReport({ year, months, manifestMonthIds }: AnnualRepo
     busiestDay,
     distinctTitles: titleCounts.size,
     topTitles,
+    monthlyTopTitles,
+    longestStreak,
     perMonth,
     earliestClip: earliest ? clipRef(earliest) : null,
     latestClip: latest ? clipRef(latest) : null,
     longestClip: longest && longestDuration != null ? { title: longest.title, startAt: longest.startAt, duration: longestDuration } : null,
     firstSongOfYear: earliest ? clipRef(earliest) : null,
     lastSongOfYear: latest ? clipRef(latest) : null,
+    firstSongLyric: firstLyric.trim() ? firstLyric : null,
     recordedSpan: loadedMonthIds.length
       ? { fromMonthId: loadedMonthIds[0], toMonthId: loadedMonthIds[loadedMonthIds.length - 1] }
       : null,

@@ -18,14 +18,14 @@ const ck = (name, fn) => {
   console.log(`PASS ${name}`);
 };
 
-const clip = (id, title, iso, duration, monthId) => ({
+const clip = (id, title, iso, duration, monthId, lyrics = []) => ({
   id,
   file: `${id}.m4a`,
   opus: `opus/${id}.m4a`,
   title,
   startAt: at(iso),
   duration: duration === undefined ? 240 : duration,
-  lyrics: [],
+  lyrics,
   monthId,
 });
 const month = (id, audios) => ({ schemaVersion: 2, id, revision: `rev-${id}`, audios });
@@ -128,6 +128,71 @@ ck('recordedSpan：失败月份不计入覆盖范围', () => {
     manifestMonthIds: ['2026-10', '2026-11', '2026-12'],
   });
   assert.deepEqual(r.recordedSpan, { fromMonthId: '2026-10', toMonthId: '2026-10' });
+});
+
+ck('monthlyTopTitles：逐月冠军，并列取标题序小者，空月跳过', () => {
+  const empty = ok('2026-12', []);
+  const r = buildAnnualReport({
+    year: 2026,
+    months: [ok('2026-10', oct), ok('2026-11', nov), empty],
+    manifestMonthIds: ['2026-10', '2026-11', '2026-12'],
+  });
+  assert.deepEqual(r.monthlyTopTitles, [
+    { monthId: '2026-10', title: '晴天', count: 2 },
+    // 2026-11 晴天/七里香 各 1 次 → 标题序「七」<「晴」
+    { monthId: '2026-11', title: '七里香', count: 1 },
+  ]);
+  const tie = buildAnnualReport({
+    year: 2026,
+    months: [ok('2026-10', [
+      clip('t1', '乙', '2026-10-01T20:00:00+08:00', 100, '2026-10'),
+      clip('t2', '甲', '2026-10-01T21:00:00+08:00', 100, '2026-10'),
+    ])],
+    manifestMonthIds: ['2026-10'],
+  });
+  // 甲(U+7532) 与 乙(U+4E59) 各 1 次 → 标题序小者「乙」
+  assert.deepEqual(tie.monthlyTopTitles, [{ monthId: '2026-10', title: '乙', count: 1 }]);
+});
+
+ck('longestStreak：基础 fixture 连唱 2 次', () => {
+  assert.deepEqual(report.longestStreak, { title: '晴天', count: 2 });
+});
+
+ck('longestStreak：跨月连续也计入', () => {
+  const r = buildAnnualReport({
+    year: 2026,
+    months: [
+      ok('2026-10', [clip('x1', '桥', '2026-10-31T23:00:00+08:00', 100, '2026-10')]),
+      ok('2026-11', [clip('x2', '桥', '2026-11-01T20:00:00+08:00', 100, '2026-11')]),
+    ],
+    manifestMonthIds: ['2026-10', '2026-11'],
+  });
+  assert.deepEqual(r.longestStreak, { title: '桥', count: 2 });
+});
+
+ck('longestStreak：没有连唱时为 null', () => {
+  const r = buildAnnualReport({
+    year: 2026,
+    months: [ok('2026-10', [
+      clip('y1', '甲', '2026-10-01T20:00:00+08:00', 100, '2026-10'),
+      clip('y2', '乙', '2026-10-01T21:00:00+08:00', 100, '2026-10'),
+    ])],
+    manifestMonthIds: ['2026-10'],
+  });
+  assert.equal(r.longestStreak, null);
+});
+
+ck('firstSongLyric：取年度第一首的第一句歌词，无歌词为 null', () => {
+  const r = buildAnnualReport({
+    year: 2026,
+    months: [ok('2026-10', [
+      clip('z1', '晴天', '2026-10-01T20:00:00+08:00', 100, '2026-10', [{ t: 0, text: '故事的小黄花' }, { t: 10, text: '第二句' }]),
+      clip('z2', '夜曲', '2026-10-02T20:00:00+08:00', 100, '2026-10'),
+    ])],
+    manifestMonthIds: ['2026-10'],
+  });
+  assert.equal(r.firstSongLyric, '故事的小黄花');
+  assert.equal(report.firstSongLyric, null);
 });
 
 // ---------- 2. duration = null ----------

@@ -148,6 +148,9 @@
       {/if}
       <h1 class="mt-2 text-xl font-bold tracking-tight sm:text-2xl{seasonal ? ' festive-title' : ''}">{shownYear ?? ''} 年度报告</h1>
       <p class="mt-1 text-sm opacity-60">这一年，直播间里的歌。</p>
+      {#if report?.firstSongLyric}
+        <p class="mt-2 text-xs italic opacity-50">「{report.firstSongLyric}」</p>
+      {/if}
       {#if seasonal}<FestiveEffects />{/if}
     </div>
   </header>
@@ -180,7 +183,7 @@
       <p role="status" class="mb-4 rounded-lg border border-base-300 px-3 py-2 text-xs opacity-70">{notice}</p>
     {/if}
 
-    <section aria-label="年度数字" class="grid grid-cols-2 gap-3">
+    <section aria-label="年度数字" class="grid grid-cols-3 gap-3">
       <div class="rounded-lg border border-base-300 p-3">
         <p class="flex items-center gap-1 text-2xs opacity-60"><Disc3 class="h-3.5 w-3.5" />切片数</p>
         <p class="mt-1 text-xl font-bold tabular-nums">{report.totalClips}<span class="ml-0.5 text-xs font-normal opacity-60">首</span></p>
@@ -188,6 +191,10 @@
       <div class="rounded-lg border border-base-300 p-3">
         <p class="flex items-center gap-1 text-2xs opacity-60"><Trophy class="h-3.5 w-3.5" />曲目数</p>
         <p class="mt-1 text-xl font-bold tabular-nums">{report.distinctTitles}<span class="ml-0.5 text-xs font-normal opacity-60">首</span></p>
+      </div>
+      <div class="rounded-lg border border-base-300 p-3">
+        <p class="flex items-center gap-1 text-2xs opacity-60"><Clock class="h-3.5 w-3.5" />收录月份</p>
+        <p class="mt-1 text-xl font-bold tabular-nums">{report.loadedMonthIds.length}<span class="ml-0.5 text-xs font-normal opacity-60">个月</span></p>
       </div>
     </section>
 
@@ -220,16 +227,39 @@
       </div>
     </section>
 
+    {#if report.monthlyTopTitles.length}
+      <section aria-label="月度冠军歌" class="mt-6">
+        <h2 class="mb-2 text-sm font-semibold">月度冠军歌</h2>
+        <ul class="divide-y divide-base-300 rounded-lg border border-base-300">
+          {#each report.monthlyTopTitles as item (item.monthId)}
+            <li class="flex items-center gap-2 px-3 py-2">
+              <span class="w-8 shrink-0 text-2xs tabular-nums opacity-60">{monthName(item.monthId)}</span>
+              <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:hsl({hueOf(item.title)} var(--color-song-hue-sat) var(--color-song-hue-light))"></span>
+              <span class="min-w-0 flex-1 truncate text-sm">{item.title}</span>
+              <span class="shrink-0 text-2xs tabular-nums opacity-60">×{item.count}</span>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
     <section aria-label="常唱曲目" class="mt-6">
       <h2 class="mb-2 text-sm font-semibold">常唱曲目 Top 10</h2>
       {#if report.topTitles.length}
         <ol class="space-y-1.5">
           {#each report.topTitles as item, i (item.title)}
             <li class="flex items-center gap-2 rounded-md border border-base-300 px-2.5 py-1.5">
-              <span class="w-4 shrink-0 text-right text-xs tabular-nums opacity-50">{i + 1}</span>
+              <span
+                class="flex w-4 shrink-0 items-center justify-center rounded-full text-2xs tabular-nums {i === 0
+                  ? 'bg-[#d4af37] text-white'
+                  : i === 1
+                    ? 'bg-[#a8a8b3] text-white'
+                    : i === 2
+                      ? 'bg-[#b87333] text-white'
+                      : 'opacity-50'}">{i + 1}</span>
               <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background:hsl({hueOf(item.title)} var(--color-song-hue-sat) var(--color-song-hue-light))"></span>
               <span class="min-w-0 flex-1 truncate text-sm">{item.title}</span>
-              <span class="shrink-0 text-xs tabular-nums opacity-60">{item.count} 次</span>
+              <span class="shrink-0 text-xs tabular-nums opacity-60">×{item.count}</span>
             </li>
           {/each}
         </ol>
@@ -266,6 +296,15 @@
         {/if}
       </div>
     </section>
+
+    {#if report.longestStreak}
+      <section aria-label="连唱纪录" class="mt-6">
+        <h2 class="mb-2 text-sm font-semibold">连唱纪录</h2>
+        <p class="rounded-lg border border-base-300 px-3 py-3 text-sm">
+          同一首歌最多连唱 <span class="font-bold tabular-nums text-accent">{report.longestStreak.count}</span> 次 ——《{report.longestStreak.title}》
+        </p>
+      </section>
+    {/if}
 
     <footer class="mt-8 flex flex-col items-center gap-2">
       <button

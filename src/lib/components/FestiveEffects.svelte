@@ -84,29 +84,25 @@
   }
   .confetti {
     position: absolute;
-    top: -8%;
+    top: -24px;
     border-radius: 1px;
-    opacity: 0;
+    opacity: 0.8;
     animation-name: confetti-fall;
     animation-timing-function: linear;
     animation-iteration-count: infinite;
   }
+  /* 只在视口外两端跳变：不碰 opacity，循环重启不可见 */
   @keyframes confetti-fall {
     0% {
-      top: -8%;
+      top: -24px;
       transform: translateX(0) rotate(0deg);
-      opacity: 0;
-    }
-    8% {
-      opacity: 0.85;
     }
     50% {
       transform: translateX(var(--sway)) rotate(calc(var(--rot) * 0.5));
     }
     100% {
-      top: 104%;
+      top: calc(100% + 24px);
       transform: translateX(calc(var(--sway) * -0.5)) rotate(var(--rot));
-      opacity: 0;
     }
   }
   .festive-greeting {
